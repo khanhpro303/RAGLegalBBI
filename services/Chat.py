@@ -7,8 +7,8 @@ from services.OpenAIExtended import OpenAIExtended
 load_dotenv()
 
 # --- CẤU HÌNH CHAT ---
-CHAT_MODEL_NAME = os.getenv('CHAT_MODEL_NAME', 'qwen3-4b')
-CHAT_BASE_URL = os.getenv("CHAT_BASE_URL", "http://localhost:1234/v1")
+CHAT_MODEL_NAME = os.getenv('CHAT_MODEL_NAME', 'icmodel/icom-model-llm-ic-v3.5-27b-awq')
+CHAT_BASE_URL = os.getenv("CHAT_BASE_URL", "http://10.9.3.241:30040/v1")
 CHAT_API_KEY = os.getenv("CHAT_API_KEY", 'dont need')
 
 # --- CẤU HÌNH EMBEDDING ---
@@ -118,7 +118,7 @@ class ChatService:
         
         if response_format:
             kwargs["response_format"] = response_format
-
+        print(f"Kwargs: {kwargs}")
         try:
             response = self.chat_client.chat.completions.create(**kwargs)
 

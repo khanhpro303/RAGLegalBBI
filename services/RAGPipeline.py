@@ -50,10 +50,11 @@ SUB_QUERY_SCHEMA = {
         "schema": {
             "type": "object",
             "properties": {
+                "reasoning": {"type": "string",'description': "suy luận ngắn gọn"},
                 "queries": {"type": "array", "items": {"type": "string"}}
             },
             "required": ["queries"],
-            "additionalProperties": False
+            "additionalProperties": True
         }
     }
 }
@@ -67,17 +68,7 @@ class RAGPipeline:
         self.MAX_CONTEXT_CHUNKS = 50
         self.MAX_TOOL_ITERATIONS = 3
 
-    def _parse_sub_queries(self, content: str) -> List[str]:
-        """Parse JSON response từ LLM để lấy danh sách sub-queries."""
-        try:
-            clean_content = re.sub(r'```json\s*|\s*```', '', content).strip()
-            data = json.loads(clean_content)
-            queries = data.get("queries", [])
-            if isinstance(queries, list) and len(queries) > 0:
-                return queries
-            return [content]
-        except (json.JSONDecodeError, Exception):
-            return [content]
+
 
     def _format_context(self, docs: List[Dict]) -> str:
         """Format context thành dạng [1]: content, [2]: content..."""
@@ -96,19 +87,7 @@ class RAGPipeline:
                 unique_docs.append(doc)
         return unique_docs
 
-    def _flatten_conversation(self, messages: List[Dict[str, str]]) -> str:
-        """Nối toàn bộ hội thoại (role + content) thành 1 khối text,
-        dùng để phân tích sub-query và semantic search."""
-        role_labels = {"user": "Người dùng", "assistant": "Trợ lý", "system": "Hệ thống"}
-        lines = []
-        for m in messages:
-            role = m.get("role", "user")
-            content = m.get("content", "") or ""
-            if not content:
-                continue
-            label = role_labels.get(role, role)
-            lines.append(f"{label}: {content}")
-        return "\n".join(lines)
+
 
     def _get_last_user_question(self, messages: List[Dict[str, str]]) -> str:
         """Lấy câu hỏi mới nhất của user, dùng để log / fallback."""
@@ -117,20 +96,6 @@ class RAGPipeline:
                 return m.get("content", "")
         return ""
 
-    def _with_no_think(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Trả về bản sao của messages, với '/no_think' được thêm vào cuối
-        content của MỌI message role='user' (để tắt chế độ thinking trong
-        LM Studio). Không sửa message gốc (tránh side-effect ngoài ý muốn),
-        và không đụng vào system/assistant/tool messages."""
-        result = []
-        for m in messages:
-            if m.get("role") == "user" and m.get("content"):
-                content = m["content"]
-                if not content.rstrip().endswith("/no_think"):
-                    content = f"{content} /no_think"
-                m = {**m, "content": content}
-            result.append(m)
-        return result
 
     def _build_context_message(self, context_docs: List[Dict]) -> Dict[str, str]:
         """Tạo 1 system/user message chứa ngữ cảnh + quy tắc trích dẫn,
@@ -139,7 +104,9 @@ class RAGPipeline:
         context_text = self._format_context(context_docs)
         return {
             "role": "system",
-            "content": f"""Dựa trên ngữ cảnh pháp lý sau để trả lời câu hỏi mới nhất của người dùng trong hội thoại:
+            "content": f"""Bạn là trợ lý pháp lý thông minh. Hãy trả lời chính xác, chuyên nghiệp dựa trên ngữ cảnh được cung cấp. 
+            Nếu không tìm thấy thông tin trong ngữ cảnh, hãy nói rõ là không có thông tin.
+            Dựa trên ngữ cảnh pháp lý sau để trả lời câu hỏi mới nhất của người dùng trong hội thoại:
 {context_text}
 
 QUY TẮC TRÍCH DẪN BẮT BUỘC:
@@ -173,7 +140,7 @@ QUY TẮC TRÍCH DẪN BẮT BUỘC:
             return
 
         question = self._get_last_user_question(conversation)
-        conversation_text = self._flatten_conversation(conversation)
+        
 
         # ==========================================
         # BƯỚC 1: SUB-QUERY (Phân tích câu hỏi, dựa trên TOÀN BỘ hội thoại)
@@ -181,39 +148,37 @@ QUY TẮC TRÍCH DẪN BẮT BUỘC:
         yield {"step": "sub_queries", "status": "processing", "data": None}
 
         sub_query_prompt = (
-            f"Hãy phân tích đoạn hội thoại sau, tập trung vào ý định mới nhất của người dùng, "
-            f"và tách câu hỏi thành các sub-queries để tìm kiếm thông tin hiệu quả hơn.\n\n"
-            f"QUY TẮC BẮT BUỘC:\n"
-            f"- Mỗi sub-query PHẢI là một câu hỏi ĐẦY ĐỦ NGỮ CẢNH, có thể hiểu được "
-            f"độc lập mà không cần đọc các sub-query khác. TUYỆT ĐỐI KHÔNG được lược bỏ "
-            f"chủ thể/điều kiện chung của câu hỏi gốc (vd: đối tượng áp dụng, loại hợp đồng, "
-            f"trình độ chuyên môn, mốc thời gian...) khi tách ý.\n"
-            f"- Nếu câu hỏi gốc chỉ có MỘT ý chính, hoặc các ý nhỏ gắn chặt với nhau và không thể "
-            f"tách rời mà vẫn giữ đủ nghĩa, hãy trả về DUY NHẤT 1 sub-query giống với câu hỏi gốc "
-            f"(diễn đạt lại rõ ràng hơn nếu cần) thay vì cố tách ra nhiều ý.\n"
-            f"- Chỉ tách thành nhiều sub-query khi các ý thực sự có thể tìm kiếm ĐỘC LẬP mà không "
-            f"mất nghĩa (vd: hai chủ đề pháp lý khác nhau, không chia sẻ chung điều kiện/chủ thể).\n\n"
-            f"Trả về kết quả dưới dạng JSON thuần túy với key 'queries'.\n\n"
-            f"--- Hội thoại ---\n{conversation_text}"
-        )
+    f"Hãy phân tích đoạn hội thoại sau, tập trung vào ý định mới nhất của người dùng, "
+    f"và tách câu hỏi thành các sub-queries để tìm kiếm thông tin hiệu quả hơn.\n\n"
+    f"QUY TẮC BẮT BUỘC:\n"
+    f"1. Mỗi sub-query PHẢI là một câu hỏi ĐẦY ĐỦ NGỮ CẢNH, hiểu được độc lập mà không cần đọc "
+    f"các sub-query khác. Nếu câu hỏi gốc có chủ thể/điều kiện chung (trình độ chuyên môn, loại "
+    f"hợp đồng, mốc thời gian, đối tượng áp dụng...), BẮT BUỘC phải LẶP LẠI (chèn lại) điều kiện đó "
+    f"vào TỪNG sub-query được tách ra — không được lược bỏ dù đã nêu ở sub-query trước.\n"
+    f"2. Chỉ tách thành nhiều sub-query khi các ý có thể tìm kiếm ĐỘC LẬP mà không mất nghĩa "
+    f"(vd: hai chủ đề pháp lý khác nhau, không chia sẻ chung điều kiện/chủ thể).\n"
+    f"3. Nếu câu hỏi gốc chỉ có MỘT ý chính, hoặc các ý nhỏ gắn chặt với nhau và không thể tách rời "
+    f"mà vẫn giữ đủ nghĩa, hãy trả về DUY NHẤT 1 sub-query giống với câu hỏi gốc (diễn đạt lại rõ hơn "
+    f"nếu cần) thay vì cố tách ra nhiều ý.\n\n"
+    f"Trả về kết quả dưới dạng JSON thuần túy với key 'queries'.\n\n"
+)
 
         try:
             sub_query_response = ""
             # stream=False -> ChatService yield đúng 1 lần: response.choices[0].message
             for message in self.chat_service.generate_response(
-                self._with_no_think([
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": sub_query_prompt},
-                ]),
+                messages=[
+                    {"role": "system", "content": system_prompt + sub_query_prompt},
+                    *messages
+                ],
                 
                 response_format=SUB_QUERY_SCHEMA,
                 stream=False,
             ):
-                if isinstance(message, dict) and "error" in message:
-                    raise Exception(message["error"])
-                sub_query_response = getattr(message, "content", "") or ""
+                
+                sub_query_response = json.loads(message.content)
 
-            sub_queries = self._parse_sub_queries(sub_query_response)
+            sub_queries = sub_query_response.get("queries",[])
         except Exception as e:
             print(f"Lỗi khi parse sub-queries: {e}")
             sub_queries = [question]
@@ -228,7 +193,7 @@ QUY TẮC TRÍCH DẪN BẮT BUỘC:
         retrieved_docs = []
         for sq in sub_queries:
             try:
-                docs = self.search_service.semantic_search(query=sq, top_k=5)
+                docs = self.search_service.semantic_search(query=sq, top_k=10)
                 retrieved_docs.extend(docs)
             except Exception as e:
                 print(f"Lỗi search cho query '{sq}': {e}")
@@ -274,7 +239,7 @@ QUY TẮC TRÍCH DẪN BẮT BUỘC:
         # Cấu trúc: [system prompt, system context+quy tắc trích dẫn, ...toàn bộ hội thoại gốc]
         # Giữ nguyên multi-turn để LLM hiểu đúng mạch hội thoại, thay vì gộp hết vào 1 user message.
         llm_messages = [
-            {"role": "system", "content": system_prompt},
+            # {"role": "system", "content": system_prompt},
             self._build_context_message(context_docs),
             *conversation,
         ]
@@ -291,7 +256,7 @@ QUY TẮC TRÍCH DẪN BẮT BUỘC:
 
             try:
                 response_stream = self.chat_service.generate_response(
-                    self._with_no_think(llm_messages),
+                    messages=llm_messages,
                     tools=SEARCH_TOOLS,
                     stream=True,
                 )
