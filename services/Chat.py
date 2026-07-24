@@ -118,7 +118,6 @@ class ChatService:
         
         if response_format:
             kwargs["response_format"] = response_format
-        print(f"Kwargs: {kwargs}")
         try:
             response = self.chat_client.chat.completions.create(**kwargs)
 
