@@ -6,10 +6,10 @@ Bản dùng nội bộ, phát triển từ [R2AI2026-BUILD-AI-LEGAL-ASSISTANT](h
 
 | Thành phần | Yêu cầu |
 |---|---|
-| Máy chủ | Python 3.10 trở lên, RAM từ 16 GB (index khoảng 3,2 GB và toàn bộ điều luật được nạp vào RAM), ổ SSD |
+| Máy chủ | Python 3.10 trở lên, bot dùng khoảng 0,3 GB RAM (xem [Kho luật và RAM](#kho-luật-và-ram)). Ổ SSD, trống khoảng 15 GB lúc cài, sau đó chỉ cần khoảng 3 GB. Chạy được trên x86-64 và ARM |
 | Mô hình embedding | Bắt buộc là `Qwen3-Embedding-0.6B`, vì index đã tạo bằng mô hình này |
 | Mô hình trả lời | API tương thích OpenAI, có streaming và tool calling. Tự host hoặc thuê ngoài |
-| Kho văn bản | `data.zip` của tác giả gốc, phải có `faiss.index`, `faiss_id_map.json`, `chunk_map.json`, `chunks.json` |
+| Kho văn bản | `data.zip` của tác giả gốc, phải có `faiss.index` và `chunks.json` |
 
 Nếu dùng API thuê ngoài, câu hỏi của kế toán sẽ được gửi tới nhà cung cấp đó. Nhắc mọi người không nhập số liệu mật, hoặc tự host mô hình.
 
@@ -23,6 +23,7 @@ pip install -r requirements.txt
 
 curl -L https://huggingface.co/AnTrc2/R2AI2026-BUILD-AI-LEGAL-ASSISTANT/resolve/main/data.zip -o data.zip
 unzip data.zip                      # Windows: Expand-Archive data.zip .
+python -m pipeline.tao_kho          # tạo data/kho.sqlite, chạy một lần, mất vài phút
 
 cp .env.example .env                # rồi điền APP_USERS và địa chỉ các mô hình
 python main.py
@@ -31,6 +32,28 @@ python main.py
 Mọi người mở `http://<địa-chỉ-máy-chủ>:8000` và đăng nhập bằng tài khoản trong `APP_USERS`. Thiếu `APP_USERS` thì máy chủ không khởi động.
 
 Mật khẩu đi qua HTTP không được mã hóa. Chỉ chạy trong mạng nội bộ hoặc VPN, muốn mở ra ngoài thì đặt sau reverse proxy có HTTPS.
+
+AlmaLinux, Rocky hoặc RHEL 8 có sẵn Python 3.6, quá cũ. Cài thêm bằng `dnf install python3.12` rồi dùng `python3.12 -m venv venv`.
+
+## Kho luật và RAM
+
+Bot chỉ đọc `data/kho.sqlite`. File này do `python -m pipeline.tao_kho` tạo từ `faiss.index` và `chunks.json`. Cuối lần chạy, lệnh in ra độ khớp so với tìm vét cạn trên index gốc; nếu dưới 95% thì đừng dùng kho đó và báo lại người bảo trì. Bot chạy ổn rồi thì có thể xóa `data.zip` và các file còn lại trong `data/`.
+
+RAM chỉ giữ mã nén 1 bit của từng đoạn để lọc ra 1.000 đoạn có vẻ gần nhất. Vector đầy đủ và nội dung điều luật nằm trên ổ đĩa, chỉ đọc cho các đoạn đó. Đo trên 792.000 đoạn **giả lập** với 2 nhân CPU:
+
+| | Bản nạp hết vào RAM | Bản đọc từ ổ đĩa |
+|---|---|---|
+| RAM lúc chạy | 6,1 GB | 0,2 GB |
+| RAM cao nhất lúc khởi động | 7,6 GB | 0,3 GB |
+| Thời gian khởi động | 12 giây | 1 giây |
+| Một lần tìm (trung vị) | 226 ms | 47 ms, hoặc 88 ms khi ổ đĩa chưa có cache |
+| 10 kết quả đầu | mốc so sánh | trùng 100% trên 60 câu |
+
+Hệ điều hành dùng thêm RAM trống làm cache cho file kho và tự trả lại khi chương trình khác cần. Để chặn trên khi chạy chung máy với dự án khác:
+
+```bash
+systemd-run --scope -p MemoryMax=1G venv/bin/python main.py
+```
 
 ## Hiệu lực văn bản: đọc trước khi dùng
 
@@ -48,7 +71,7 @@ Danh sách này lập ngày 24/12/2026 từ các trang tổng hợp (ghi ở tr�
 }
 ```
 
-Sửa xong thì khởi động lại máy chủ. Cảnh báo chỉ báo rằng văn bản đã bị thay, không thay được việc cập nhật kho: muốn bot trả lời theo văn bản mới thì phải crawl và tạo lại index.
+Sửa xong thì khởi động lại máy chủ. Cảnh báo chỉ báo rằng văn bản đã bị thay, không thay được việc cập nhật kho: muốn bot trả lời theo văn bản mới thì phải crawl, tạo lại index rồi chạy lại `pipeline.tao_kho`.
 
 ## Khác gì so với bản gốc
 
@@ -57,6 +80,7 @@ Sửa xong thì khởi động lại máy chủ. Cảnh báo chỉ báo rằng v
 - Tra cứu theo số hiệu tìm trong đúng văn bản được nhắc tới. Bản gốc tìm trên toàn kho rồi mới lọc nên thường không ra kết quả.
 - Lỗi kết nối mô hình được báo rõ, thay vì trả lời "không có thông tin".
 - Luôn có câu trả lời sau khi hết lượt tra cứu chéo. Tên biến reranker trong `.env.example` khớp với code.
+- Kho luật đọc từ ổ đĩa thay vì nạp hết vào RAM.
 - Lọc HTML trong câu trả lời và trích đoạn. Thư viện hiển thị để sẵn trong repo, vì đường dẫn CDN cũ không còn trong bản `marked` mới.
 
 ## Chạy test
