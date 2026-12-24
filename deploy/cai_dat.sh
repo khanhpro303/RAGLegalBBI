@@ -39,8 +39,8 @@ chay_nhe() {
         nice -n 15 ionice -c 3 "$@"
 }
 
-tim_python() {
-    local p
+tim_python() {    # bỏ qua bản Python cài riêng trong /root, vì tài khoản của bot không đọc được
+    local p PATH=/usr/local/bin:/usr/bin
     for p in python3.12 python3.13 python3.11; do
         command -v "$p" && return
     done
