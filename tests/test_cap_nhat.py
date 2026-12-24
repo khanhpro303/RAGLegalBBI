@@ -163,3 +163,31 @@ def test_embedding_sap_giua_chung_thi_dung_som(he_thong):
 
 def test_kiem_tra(he_thong):
     cap_nhat.kiem_tra(he_thong.cn)
+
+
+def test_cap_nhat_kho_that_khi_bot_dang_chay(he_thong, search, data_dir):
+    """Ghi vào kho.sqlite thật, bot đã mở kho từ trước phải thấy ngay."""
+    from services.Kho import Kho
+
+    assert search.doc_ref_search("q", "moi1/2026/TT-BTC") == []
+    cu = "38/2019/QH14|Luật Quản lý thuế"
+    he_thong.cong_co.clear()
+    for i in range(1, 60):
+        so = f"{i}/2020/QĐ-UBND"
+        he_thong.cong_co[f"{so}|Quyết định địa phương"] = van_ban(f"{so}|Quyết định địa phương", issue="2020-01-01")
+    he_thong.cong_co["1/2020/QĐ-UBND|Quyết định địa phương"].update(
+        effStatus={"name": "Hết hiệu lực toàn bộ"}, effTo="2026-07-01T00:00:00")
+    he_thong.cong_co["moi1"] = van_ban("moi1")
+    he_thong.cn.kho = Kho(str(data_dir))
+    mau = dict(he_thong.cn.kho.lay_mau(5))
+    he_thong.cn.embed = lambda texts: [mau.get(t, [0, 0, 0, 0, 0, 0, 1, 0]) for t in texts]
+
+    kq = he_thong.cn.chay()
+    assert (kq["them"], kq["het_hieu_luc"], kq["loi"]) == (1, 1, [])
+    moi = search.doc_ref_search("q", "moi1/2026/TT-BTC", "Điều 2", "Khoản 2")
+    assert len(moi) == 2 and moi[0]["notice"] == ""
+    het = search.doc_ref_search("q", "1/2020/QĐ-UBND")[0]
+    assert het["notice"].startswith("Hết hiệu lực toàn bộ từ ngày 01/07/2026")
+    assert he_thong.cn.kho.danh_sach_van_ban()[cu]["eff_status"] is None    # vắng trong danh sách: giữ nguyên
+    search.chat_service.get_embedding = lambda text: [0, 0, 0, 0, 0, 0, 1, 0]
+    assert search.semantic_search("q", top_k=3)[0]["metadata"]["doc_id"] == "moi1"
