@@ -1,0 +1,20 @@
+[Unit]
+Description=Cloudflare Tunnel cho tro ly phap luat noi bo
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=legalbot-tunnel
+ExecStart=/usr/bin/env cloudflared --no-autoupdate tunnel run --token-file /etc/legalbot-tunnel/token
+Environment=PATH=/usr/local/bin:/usr/bin
+Restart=always
+RestartSec=10
+MemoryMax=200M
+OOMScoreAdjust=500
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target
