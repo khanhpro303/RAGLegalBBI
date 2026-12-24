@@ -73,7 +73,9 @@ def he_thong(tmp_path):
             data = {"total": min(len(items) + cong.lech_tong, vbpl.TRAN), "items": items[start:start + json["pageSize"]]}
         else:
             data = cong_co.get(url.removeprefix(vbpl.API + "/"))
-        return NS(status_code=200 if data else 404, raise_for_status=lambda: None, json=lambda: {"data": data})
+            if data is None:
+                return NS(status_code=400, text='{"messageCode": "invalid.document.entity.not.found"}')
+        return NS(status_code=200, raise_for_status=lambda: None, json=lambda: {"data": data})
 
     cong.http = NS(request=request)
     kho = KhoGia({f"cu{i}": {"doc_num": f"cu{i}", "eff_status": "Còn hiệu lực", "eff_from": None} for i in range(1, 6)})
@@ -232,3 +234,20 @@ def test_kho_goc_chua_ghi_hieu_luc_thi_lan_dau_khong_bi_chan(he_thong):
         he_thong.cong_co[f"cu{i}"]["effStatus"] = {"name": "Hết hiệu lực toàn bộ"}
     kq = he_thong.cn.chay()
     assert (kq["het_hieu_luc"], kq["doi_hieu_luc"]) == (3, 0)
+
+
+def test_mot_trang_chi_tiet_loi_khong_lam_hong_ca_lan_chay(he_thong):
+    chi_tiet = he_thong.cong.chi_tiet
+    hong = {"cu2"}
+
+    def loi(doc_id):
+        if doc_id in hong:
+            raise vbpl.LoiNguon("mất mạng")
+        return chi_tiet(doc_id)
+
+    he_thong.cong.chi_tiet = loi
+    assert he_thong.cn.chay()["them"] == 1
+    assert he_thong.kho.docs["cu2"]["eff_status"] == "Còn hiệu lực"      # để tuần sau thử lại
+    hong.clear()
+    he_thong.cn.chay()
+    assert he_thong.kho.docs["cu2"]["eff_to"] == "2026-07-01"

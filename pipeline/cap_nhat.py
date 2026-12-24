@@ -14,7 +14,7 @@ import os
 import random
 import sys
 from datetime import date, timedelta
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -41,6 +41,7 @@ class CapNhat:
     def __init__(self, kho, cong, embed, data_dir: str = DATA_DIR, tu_ngay: str = TU_NGAY, log=print):
         """embed(list chữ) -> list vector, dùng đúng mô hình mà bot dùng cho câu hỏi."""
         self.kho, self.cong, self.embed, self.tu_ngay, self.log = kho, cong, embed, tu_ngay, log
+        self.loi_lien_tiep = 0
         self.file = os.path.join(data_dir, "cap_nhat.json")
         self.trang_thai_file = {"bo_qua": {}}
         if os.path.exists(self.file):
@@ -76,6 +77,19 @@ class CapNhat:
                           "Kiểm tra EMBEDDING_MODEL_NAME, phải là Qwen3-Embedding-0.6B.")
         return thap_nhat
 
+    def _hoi(self, doc_id: str) -> Optional[dict]:
+        """Trang chi tiết. Một văn bản lỗi thì người gọi bỏ qua, lỗi liên tiếp thì dừng hẳn."""
+        try:
+            item = self.cong.chi_tiet(doc_id)
+        except LoiNguon as e:
+            self.log(f"  lỗi văn bản {doc_id}: {e}")
+            self.loi_lien_tiep += 1
+            if self.loi_lien_tiep >= LOI_LIEN_TIEP:
+                raise DungLai(f"{LOI_LIEN_TIEP} văn bản liên tiếp bị lỗi, lỗi cuối: {e}") from e
+            raise
+        self.loi_lien_tiep = 0
+        return item
+
     def so_sanh(self) -> dict:
         """Đối chiếu danh sách của cổng với kho. Chưa sửa gì."""
         trong_kho = self.kho.danh_sach_van_ban()
@@ -98,7 +112,10 @@ class CapNhat:
         vang = [d for d in trong_kho if d not in da_thay]
         self.log(f"  {len(vang)} văn bản trong kho không có trong danh sách")
         for doc_id in random.sample(vang, min(500, len(vang))):
-            item = self.cong.chi_tiet(doc_id)
+            try:
+                item = self._hoi(doc_id)
+            except LoiNguon:
+                continue
             thay_doi = self._thay_doi(trong_kho[doc_id], item) if item else None
             if thay_doi:
                 doi[doc_id] = thay_doi
@@ -142,7 +159,10 @@ class CapNhat:
         het = set(kq["het"])
         for i, (doc_id, thay_doi) in enumerate(kq["doi"].items(), 1):
             if doc_id in het:       # danh sách không có ngày hết hiệu lực, phải mở trang chi tiết
-                eff_to = (self.cong.chi_tiet(doc_id) or {}).get("effTo")
+                try:
+                    eff_to = (self._hoi(doc_id) or {}).get("effTo")
+                except LoiNguon:
+                    continue        # tuần sau vẫn thấy khác nên sẽ thử lại
                 thay_doi = {**thay_doi, "eff_to": eff_to} if eff_to else thay_doi
             self.kho.cap_nhat_metadata(doc_id, thay_doi)
             if i % 1000 == 0:

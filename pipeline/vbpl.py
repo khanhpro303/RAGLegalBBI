@@ -100,7 +100,10 @@ class Cong:
     def chi_tiet(self, doc_id: str) -> Optional[dict]:
         """Chi tiết và toàn văn, None nếu cổng không có văn bản này."""
         res = self._goi("GET", f"{API}/{doc_id}")
-        return None if res.status_code == 404 else self._data(res)
+        # Văn bản không tồn tại thì cổng trả 400 kèm mã này, không phải 404
+        if res.status_code == 404 or (res.status_code == 400 and "document.entity.not.found" in res.text):
+            return None
+        return self._data(res)
 
 
 def trang_thai(item: dict) -> str:
