@@ -49,6 +49,7 @@ bash /opt/RAGLegalBBI/deploy/cai_dat.sh chay     # hỏi thử một câu thật
 - Mọi thứ nằm trong `/opt/RAGLegalBBI`, chạy bằng tài khoản riêng `phapluat`, dịch vụ systemd `tro-ly-phap-luat`.
 - Bot có trần 1 GB RAM. Vượt trần thì chỉ bot bị tắt rồi tự chạy lại.
 - Bot chỉ nghe ở `127.0.0.1`, cổng trống đầu tiên từ 8000. Muốn cho kế toán vào thì đặt sau Cloudflare Tunnel hoặc reverse proxy có HTTPS, đừng đổi `HOST` thành `0.0.0.0`.
+- Mở bằng tên miền: trong Cloudflare Zero Trust, tạo ứng dụng **có giới hạn email được vào** (Access) và tunnel trỏ tới `http://localhost:8000`, rồi chạy `bash /opt/RAGLegalBBI/deploy/cai_dat.sh tunnel` và dán lệnh cài mà Cloudflare đưa ra. Tunnel chạy bằng dịch vụ riêng `legalbot-tunnel`, không đụng tới các tunnel khác trên máy. Token nằm ở `/etc/legalbot-tunnel/token`.
 - Thêm tài khoản: sửa `APP_USERS` trong `/opt/RAGLegalBBI/.env` rồi `systemctl restart tro-ly-phap-luat`.
 - Xem log: `journalctl -u tro-ly-phap-luat -n 50`.
 - Cập nhật mã nguồn: chạy lại `bash /opt/RAGLegalBBI/deploy/cai_dat.sh` rồi lệnh `chay`. Kho luật và `.env` được giữ nguyên.

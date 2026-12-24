@@ -4,6 +4,7 @@
 #   bash cai_dat.sh          cài mới, hoặc cập nhật mã nguồn; đứt giữa chừng thì chạy lại
 #   bash cai_dat.sh khoa     nhập địa chỉ API và key
 #   bash cai_dat.sh chay     kiểm tra API rồi bật bot
+#   bash cai_dat.sh tunnel   nối vào Cloudflare Tunnel, để mở bot bằng tên miền
 #
 # Mọi thứ nằm trong /opt/RAGLegalBBI. Bot chỉ nghe ở 127.0.0.1, không mở cổng ra ngoài.
 set -euo pipefail
@@ -199,10 +200,41 @@ chay() {
     dung "Bot không khởi động được, xem các dòng trên."
 }
 
+noi_tunnel() {
+    local ten=legalbot-tunnel nguon dan token luc i
+    nguon=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+    PATH=/usr/local/bin:/usr/bin command -v cloudflared >/dev/null ||
+        dung "Chưa có cloudflared, xem https://developers.cloudflare.com/tunnel/downloads/"
+    echo "Dán cả lệnh cài mà Cloudflare đưa ra, hoặc chỉ token, rồi bấm Enter. Nội dung không hiện ra."
+    read -rsp "> " dan
+    echo
+    token=$(grep -oE 'eyJ[A-Za-z0-9+/_=-]{50,}' <<<"$dan" | head -1) || dung "Không thấy token trong phần vừa dán."
+
+    id "$ten" >/dev/null 2>&1 || useradd --system --no-create-home --shell /sbin/nologin "$ten"
+    install -d -m 750 -o root -g "$ten" "/etc/$ten"
+    install -m 640 -o root -g "$ten" /dev/null "/etc/$ten/token"
+    printf '%s' "$token" >"/etc/$ten/token"
+    install -m 644 "$nguon/$ten.service" "/etc/systemd/system/$ten.service"
+    systemctl daemon-reload
+    systemctl enable --quiet "$ten"
+    luc=$(date '+%Y-%m-%d %H:%M:%S')
+    systemctl restart "$ten"
+    for ((i = 0; i < 30; i++)); do
+        if grep -q "Registered tunnel connection" <<<"$(journalctl -u "$ten" --since "$luc" --no-pager)"; then
+            echo "Tunnel đã nối với Cloudflare và tự nối lại khi máy khởi động."
+            return
+        fi
+        sleep 2
+    done
+    journalctl -u "$ten" --since "$luc" -n 20 --no-pager
+    dung "Tunnel chưa nối được, xem các dòng trên."
+}
+
 ((EUID == 0)) || dung "Cần chạy bằng quyền root."
 case ${1:-cai} in
     cai) cai_dat ;;
     khoa) nhap_khoa ;;
     chay) chay ;;
-    *) dung "Không có lệnh '$1'. Dùng: cai_dat.sh, cai_dat.sh khoa, cai_dat.sh chay" ;;
+    tunnel) noi_tunnel ;;
+    *) dung "Không có lệnh '$1'. Dùng: cai_dat.sh, hoặc thêm khoa, chay, tunnel" ;;
 esac
