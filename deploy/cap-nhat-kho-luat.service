@@ -1,0 +1,16 @@
+[Unit]
+Description=Cap nhat kho luat tu cong van ban phap luat cua Bo Tu phap
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=phapluat
+WorkingDirectory=/opt/RAGLegalBBI
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/RAGLegalBBI/venv/bin/python -m pipeline.cap_nhat
+# Nhuong CPU va o dia cho bot va cac du an khac tren cung may
+Nice=15
+IOSchedulingClass=idle
+# Dai hon 24 gio la co gi do bi treo. Chay lai thi lam tiep phan con thieu
+TimeoutStartSec=24h

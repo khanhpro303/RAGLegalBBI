@@ -48,7 +48,43 @@ Danh sách này lập ngày 24/12/2026 từ các trang tổng hợp (ghi ở tr�
 }
 ```
 
-Sửa xong thì khởi động lại máy chủ. Cảnh báo chỉ báo rằng văn bản đã bị thay, không thay được việc cập nhật kho: muốn bot trả lời theo văn bản mới thì phải crawl và tạo lại index.
+Sửa xong thì khởi động lại máy chủ. Cảnh báo chỉ báo rằng văn bản đã bị thay, muốn bot trả lời theo văn bản mới thì phải cập nhật kho như dưới đây.
+
+## Tự cập nhật kho luật hằng tuần
+
+`pipeline/cap_nhat.py` đọc danh sách văn bản trên cổng của Bộ Tư pháp, đối chiếu với kho, rồi:
+
+- thêm văn bản mới còn hoặc sắp có hiệu lực, ban hành từ 01/01/2025 (đổi bằng `--tu-ngay`);
+- đổi tình trạng hiệu lực của văn bản đã có;
+- **giữ lại** văn bản hết hiệu lực để tra cho các kỳ thuế cũ, và gắn cảnh báo trên từng nguồn.
+
+Bot vẫn chạy trong lúc cập nhật. Chân trang web ghi ngày cập nhật gần nhất, và đổi màu nhắc nếu quá 14 ngày.
+
+**Lần đầu**, chạy tay trên máy chủ, theo đúng thứ tự:
+
+```bash
+python -m pipeline.cap_nhat --kiem-tra   # thử cổng và mô hình embedding, không sửa gì
+python -m pipeline.cap_nhat --thu        # đếm văn bản sẽ thêm và đổi, không sửa kho
+python -m pipeline.cap_nhat              # cập nhật thật, bù phần thiếu từ tháng 7/2026
+```
+
+Lần đầu có thể kéo dài nhiều giờ, nên chạy trong `tmux` hoặc `screen`. Đứt giữa chừng thì chạy lại, văn bản đã thêm không phải làm lại. Mỗi đoạn mới gọi embedding một lần, nên có phí nếu thuê API.
+
+**Đặt lịch** 1 giờ sáng Chủ nhật (Linux có systemd). Hai file mẫu dùng thư mục `/opt/RAGLegalBBI` và tài khoản `phapluat`, sửa lại nếu khác:
+
+```bash
+sudo cp deploy/cap-nhat-kho-luat.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now cap-nhat-kho-luat.timer
+systemctl list-timers cap-nhat-kho-luat.timer      # xem lần chạy kế tiếp
+journalctl -u cap-nhat-kho-luat --since "7 days ago"   # xem kết quả
+```
+
+Kết quả lần gần nhất nằm ở `data/cap_nhat.json`: văn bản đã thêm, văn bản lỗi, và mục `bo_qua` gồm các văn bản cổng chưa đăng toàn văn dạng chữ. **Kế toán nên xem mục `bo_qua`**, vì bot không biết nội dung các văn bản này. Chúng được thử lại mỗi tuần trong 60 ngày.
+
+Chương trình dừng và không sửa kho nếu cổng trả thiếu dữ liệu, đổi cấu trúc, báo hơn 20% kho hết hiệu lực cùng lúc, hoặc mô hình embedding không khớp với kho.
+
+Giới hạn: cổng thường đăng trễ so với ngày ban hành, có khi ghi sai ngày hiệu lực, và nội dung văn bản đã có trong kho không được tải lại khi cổng đính chính. Văn bản thuế quan trọng vẫn cần kế toán tự theo dõi. Nhiều người ghi nhận cổng này chặn IP ngoài Việt Nam, nên máy chủ cần đặt trong nước.
 
 ## Khác gì so với bản gốc
 

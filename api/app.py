@@ -10,6 +10,7 @@ import queue
 import threading
 import asyncio
 from services.Auth import require_user
+from services.HieuLuc import corpus_freshness
 from services.RAGPipeline import RAGPipeline
 
 app = FastAPI(title="Legal RAG API", docs_url=None, redoc_url=None, openapi_url=None)
@@ -37,6 +38,7 @@ async def read_root(request: Request):
     return templates.TemplateResponse(
         request=request,
         name="index.html",
+        context=dict(zip(("kho_luat", "kho_luat_cu"), corpus_freshness())),
     )
 
 
