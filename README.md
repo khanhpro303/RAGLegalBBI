@@ -1,3 +1,77 @@
+# Trợ lý pháp luật nội bộ cho phòng kế toán
+
+Bản dùng nội bộ, phát triển từ [R2AI2026-BUILD-AI-LEGAL-ASSISTANT](https://github.com/antrc2/R2AI2026-BUILD-AI-LEGAL-ASSISTANT) của **AnTrc2, team Bee IT** (commit `c73abc9`). README gốc khai báo giấy phép MIT nhưng repo gốc không có file LICENSE. Tài liệu kỹ thuật của tác giả gốc được giữ nguyên ở [phần dưới](#tài-liệu-gốc).
+
+## Cần chuẩn bị
+
+| Thành phần | Yêu cầu |
+|---|---|
+| Máy chủ | Python 3.10 trở lên, RAM từ 16 GB (index khoảng 3,2 GB và toàn bộ điều luật được nạp vào RAM), ổ SSD |
+| Mô hình embedding | Bắt buộc là `Qwen3-Embedding-0.6B`, vì index đã tạo bằng mô hình này |
+| Mô hình trả lời | API tương thích OpenAI, có streaming và tool calling. Tự host hoặc thuê ngoài |
+| Kho văn bản | `data.zip` của tác giả gốc, phải có `faiss.index`, `faiss_id_map.json`, `chunk_map.json`, `chunks.json` |
+
+Nếu dùng API thuê ngoài, câu hỏi của kế toán sẽ được gửi tới nhà cung cấp đó. Nhắc mọi người không nhập số liệu mật, hoặc tự host mô hình.
+
+## Cài đặt
+
+```bash
+git clone https://github.com/khanhpro303/RAGLegalBBI && cd RAGLegalBBI
+python -m venv venv
+source venv/bin/activate            # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+
+curl -L https://huggingface.co/AnTrc2/R2AI2026-BUILD-AI-LEGAL-ASSISTANT/resolve/main/data.zip -o data.zip
+unzip data.zip                      # Windows: Expand-Archive data.zip .
+
+cp .env.example .env                # rồi điền APP_USERS và địa chỉ các mô hình
+python main.py
+```
+
+Mọi người mở `http://<địa-chỉ-máy-chủ>:8000` và đăng nhập bằng tài khoản trong `APP_USERS`. Thiếu `APP_USERS` thì máy chủ không khởi động.
+
+Mật khẩu đi qua HTTP không được mã hóa. Chỉ chạy trong mạng nội bộ hoặc VPN, muốn mở ra ngoài thì đặt sau reverse proxy có HTTPS.
+
+## Hiệu lực văn bản: đọc trước khi dùng
+
+Kho văn bản của tác giả gốc làm cho cuộc thi chốt đầu tháng 7/2026, nên nhiều khả năng **thiếu các văn bản có hiệu lực từ 01/7/2026** và vẫn coi văn bản cũ là còn hiệu lực. Để bù lại, bot đối chiếu mỗi nguồn với [`config/van_ban_thay_the.json`](config/van_ban_thay_the.json), hiện cảnh báo trên thẻ tài liệu và nhắc mô hình không áp dụng nhầm kỳ.
+
+Danh sách này lập ngày 24/12/2026 từ các trang tổng hợp (ghi ở trường `nguon`), không phải từ văn bản gốc, và chỉ gồm một số văn bản chính về thuế, hóa đơn, kế toán. **Người phụ trách kế toán cần rà lại và bổ sung khi có văn bản mới.** Mỗi mục có dạng:
+
+```json
+{
+  "van_ban_cu": ["80/2021/TT-BTC"],
+  "van_ban_moi": "89/2026/TT-BTC",
+  "tu_ngay": "2026-07-01",
+  "ghi_chu": "",
+  "nguon": "https://..."
+}
+```
+
+Sửa xong thì khởi động lại máy chủ. Cảnh báo chỉ báo rằng văn bản đã bị thay, không thay được việc cập nhật kho: muốn bot trả lời theo văn bản mới thì phải crawl và tạo lại index.
+
+## Khác gì so với bản gốc
+
+- Có đăng nhập. Không ghi nội dung hội thoại ra log máy chủ.
+- Prompt, câu hỏi mẫu và giao diện viết cho kế toán: kết luận trước, căn cứ sau, hỏi theo kỳ tính thuế.
+- Tra cứu theo số hiệu tìm trong đúng văn bản được nhắc tới. Bản gốc tìm trên toàn kho rồi mới lọc nên thường không ra kết quả.
+- Lỗi kết nối mô hình được báo rõ, thay vì trả lời "không có thông tin".
+- Luôn có câu trả lời sau khi hết lượt tra cứu chéo. Tên biến reranker trong `.env.example` khớp với code.
+- Lọc HTML trong câu trả lời và trích đoạn. Thư viện hiển thị để sẵn trong repo, vì đường dẫn CDN cũ không còn trong bản `marked` mới.
+
+## Chạy test
+
+```bash
+pip install pytest httpx
+python -m pytest
+```
+
+Test dùng kho dữ liệu tí hon và mô hình giả, không cần `data.zip`.
+
+---
+
+<a id="tài-liệu-gốc"></a>
+
 <div align="center">
 
 # ⚖️ Legal RAG Chatbot — Vietnamese Legal Q&A API

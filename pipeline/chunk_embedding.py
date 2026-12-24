@@ -237,6 +237,11 @@ def parse_document(item) -> list:
             'doc_num': doc_num,
             'doc_id': doc_id,
         }
+        eff_status = (item.get('effStatus') or {}).get('name')
+        if eff_status:
+            metadata['eff_status'] = eff_status
+        if item.get('effFrom'):
+            metadata['eff_from'] = item['effFrom']
         
         if dieu_so:
             metadata['article'] = dieu_so

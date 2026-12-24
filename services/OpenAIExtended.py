@@ -50,6 +50,7 @@ class Reranker:
                 "query": query,
                 "documents": documents,
             },
+            timeout=60,
         )
 
         response.raise_for_status()

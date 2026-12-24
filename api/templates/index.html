@@ -1,17 +1,16 @@
 <html lang="vi"><head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Legal AI Assistant | Trợ Lý Pháp Lý</title>
+    <title>Trợ lý pháp luật kế toán</title>
     
     <!-- Fonts & Icons -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Merriweather:ital,wght@0,300;0,400;0,700;1,400&amp;display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     
-    <!-- Markdown & Highlight -->
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github.min.css">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+    <!-- Markdown + lọc HTML không an toàn (để sẵn trong repo, không phụ thuộc CDN) -->
+    <script src="/static/marked-18.4.4.umd.js"></script>
+    <script src="/static/purify-3.5.2.min.js"></script>
 
     <style>
         :root {
@@ -111,6 +110,33 @@
             color: white;
             margin-bottom: 8px;
         }
+
+        .doc-notice {
+            font-size: 0.78rem;
+            line-height: 1.45;
+            color: #92400e;
+            background: #fffbeb;
+            border: 1px solid #fcd34d;
+            border-radius: 6px;
+            padding: 8px 10px;
+            margin-bottom: 8px;
+        }
+
+        .samples { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 24px 51px; }
+        .samples button {
+            font: inherit;
+            font-size: 0.85rem;
+            text-align: left;
+            padding: 8px 14px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: white;
+            color: var(--primary);
+            cursor: pointer;
+        }
+        .samples button:hover { border-color: var(--primary); background: var(--primary-light); }
+
+        .disclaimer { margin-top: 8px; font-size: 0.78rem; color: var(--text-muted); text-align: center; }
 
         /* --- MAIN CHAT AREA --- */
         .main-area {
@@ -327,14 +353,14 @@
         }
     </style>
 </head>
-<body data-new-gr-c-s-check-loaded="14.1308.0" data-gr-ext-installed="">
+<body>
 
     <!-- MAIN CHAT -->
     <div class="main-area">
         <div class="top-bar">
             <div class="brand">
                 <i class="fa-solid fa-scale-balanced"></i>
-                Legal AI Assistant
+                Trợ lý pháp luật kế toán
             </div>
             <button onclick="resetConversation()" style="background:none;border:1px solid var(--border);padding:6px 14px;border-radius:6px;cursor:pointer;color:var(--text-muted);font-size:0.85rem;">
                 <i class="fa-solid fa-rotate-right"></i> Cuộc trò chuyện mới
@@ -342,22 +368,16 @@
         </div>
 
         <div class="chat-container" id="chatBox">
-            <!-- Welcome Message -->
-            <div class="message-row bot">
-                <div class="avatar"><i class="fa-solid fa-gavel"></i></div>
-                <div class="bubble">
-                    Xin chào! Tôi là trợ lý AI chuyên về văn bản pháp luật Việt Nam. Hãy đặt câu hỏi, tôi sẽ tra cứu và trích dẫn nguồn chính xác cho bạn.
-                </div>
-            </div>
         </div>
 
         <div class="input-wrapper">
             <div class="input-box">
-                <textarea id="userInput" rows="1" placeholder="Đặt câu hỏi pháp lý (VD: Quy định về thời gian làm việc thêm giờ...)"></textarea>
+                <textarea id="userInput" rows="1" placeholder="Đặt câu hỏi (VD: Kỳ quý 3/2026, điều kiện khấu trừ thuế GTGT đầu vào là gì?)"></textarea>
                 <button class="send-btn" id="sendBtn" onclick="sendMessage()">
                     <i class="fa-solid fa-paper-plane"></i>
                 </button>
             </div>
+            <div class="disclaimer">Câu trả lời do AI tạo từ kho văn bản có thể chưa cập nhật. Kiểm tra hiệu lực văn bản trước khi kê khai hoặc hạch toán.</div>
         </div>
     </div>
 
@@ -396,13 +416,51 @@
         }
     });
 
+    const SAMPLE_QUESTIONS = [
+        'Điều kiện để chi phí được trừ khi tính thuế TNDN năm 2026 là gì?',
+        'Từ tháng 7/2026, lập sai hóa đơn điện tử thì xử lý thế nào?',
+        'Thời hạn nộp hồ sơ khai thuế GTGT theo quý là khi nào?',
+        'Sổ kế toán và chứng từ kế toán phải lưu trữ bao nhiêu năm?',
+        'Lương làm thêm giờ vào ngày nghỉ hằng tuần tính như thế nào?',
+    ];
+
+    // Nội dung văn bản và chữ do mô hình sinh ra đều phải escape trước khi chèn vào HTML
+    function escapeHtml(value) {
+        const div = document.createElement('div');
+        div.textContent = value ?? '';
+        return div.innerHTML;
+    }
+
+    function renderAnswer(text, citations) {
+        return DOMPurify.sanitize(marked.parse(parseCitations(text, citations)));
+    }
+
+    chatBox.addEventListener('click', event => {
+        const badge = event.target.closest('.cite-badge');
+        if (!badge) return;
+        event.preventDefault();
+        document.getElementById(badge.getAttribute('href').slice(1))
+            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+
     function resetConversation() {
         conversationHistory = [];
         chatBox.innerHTML = `
             <div class="message-row bot">
                 <div class="avatar"><i class="fa-solid fa-gavel"></i></div>
-                <div class="bubble">Xin chào! Tôi là trợ lý AI chuyên về văn bản pháp luật Việt Nam. Hãy đặt câu hỏi, tôi sẽ tra cứu và trích dẫn nguồn chính xác cho bạn.</div>
-            </div>`;
+                <div class="bubble">Xin chào! Tôi tra cứu văn bản pháp luật về thuế, hóa đơn, kế toán, tiền lương và bảo hiểm, kèm trích dẫn nguồn. Khi hỏi, bạn nên nói rõ kỳ tính thuế hoặc năm tài chính để câu trả lời đúng quy định của kỳ đó.</div>
+            </div>
+            <div class="samples"></div>`;
+        SAMPLE_QUESTIONS.forEach(question => {
+            const button = document.createElement('button');
+            button.textContent = question;
+            button.addEventListener('click', () => {
+                if (sendBtn.disabled) return;
+                userInput.value = question;
+                sendMessage();
+            });
+            chatBox.querySelector('.samples').appendChild(button);
+        });
         docList.innerHTML = `<div style="text-align:center;padding:40px 20px;color:var(--text-muted);font-size:0.9rem;">
             <i class="fa-solid fa-magnifying-glass" style="font-size:2rem;margin-bottom:15px;opacity:0.3;"></i><br>
             Các văn bản liên quan sẽ xuất hiện tại đây khi bạn đặt câu hỏi.</div>`;
@@ -415,7 +473,7 @@
         docList.innerHTML = '';
         Object.entries(citations).forEach(([key, src]) => {
             const meta = src.metadata || {};
-            const title = meta.title || meta.doc_num || 'Văn bản không xác định';
+            const title = [meta.doc_num, meta.title].filter(Boolean).join(' - ') || 'Văn bản không xác định';
             const article = meta.article || meta.khoan || '';
             const snippet = src.content ? src.content : '';
             
@@ -424,8 +482,9 @@
             card.id = `doc-ref-${key}`;
             card.innerHTML = `
                 <span class="doc-badge">[${key}]</span>
-                <div class="doc-title">${title} ${article ? '- ' + article : ''}</div>
-                <div class="doc-snippet">${snippet}</div>
+                <div class="doc-title">${escapeHtml(title)} ${article ? '- ' + escapeHtml(article) : ''}</div>
+                ${src.notice ? `<div class="doc-notice">${escapeHtml(src.notice)}</div>` : ''}
+                <div class="doc-snippet">${escapeHtml(snippet)}</div>
             `;
             docList.appendChild(card);
         });
@@ -434,7 +493,7 @@
     function parseCitations(text, citations) {
         return text.replace(/\[(\d+)\]/g, (match, num) => {
             if (!citations[num]) return match;
-            return `<a class="cite-badge" href="#doc-ref-${num}" onclick="document.getElementById('doc-ref-${num}')?.scrollIntoView({behavior:'smooth',block:'center'})">${num}</a>`;
+            return `<a class="cite-badge" href="#doc-ref-${num}">${num}</a>`;
         });
     }
 
@@ -490,7 +549,7 @@
                     addStepLine('fa-solid fa-circle-notch', 'Đang phân tích câu hỏi...', 'active');
                 } else if (status === 'done') {
                     addStepLine('fa-solid fa-list-check',
-                        `Đã phân tách thành ${d.queries.length} truy vấn: <i class="detail">${d.queries.join(', ')}</i>`, 'done');
+                        `Đã phân tách thành ${d.queries.length} truy vấn: <i class="detail">${escapeHtml(d.queries.join(', '))}</i>`, 'done');
                 }
             } else if (step === 'retrieval') {
                 if (status === 'processing') {
@@ -513,14 +572,14 @@
                 } else if (status === 'detected') {
                     const args = d.args || {};
                     addStepLine('fa-solid fa-book',
-                        `Đang tra cứu văn bản: <b>${args.doc_ref || ''}</b> ${args.content_query ? `(<i class="detail">${args.content_query}</i>)` : ''}...`, 'active');
+                        `Đang tra cứu văn bản: <b>${escapeHtml(args.doc_ref)}</b> ${args.content_query ? `(<i class="detail">${escapeHtml(args.content_query)}</i>)` : ''}...`, 'active');
                 } else if (status === 'executed') {
                     addStepLine('fa-solid fa-book-open',
                         `Tìm thấy thêm ${d.found_count} đoạn trích từ văn bản được trích dẫn`, 'done');
                 } else if (status === 'skipped') {
                     addStepLine('fa-solid fa-circle-check', 'Đủ thông tin, không cần tra cứu thêm', 'done');
                 } else if (status === 'error') {
-                    addStepLine('fa-solid fa-triangle-exclamation', `Lỗi tra cứu: ${d.error || 'Không xác định'}`, 'error');
+                    addStepLine('fa-solid fa-triangle-exclamation', `Lỗi tra cứu: ${escapeHtml(d.error || 'Không xác định')}`, 'error');
                 } else if (status === 'done') {
                     addStepLine('fa-solid fa-arrow-rotate-right', 'Đang gọi lại mô hình với ngữ cảnh mới...', 'done');
                 }
@@ -529,7 +588,8 @@
                     addStepLine('fa-solid fa-pen-nib', 'Đang tổng hợp câu trả lời...', 'active');
                     bubbleEl.style.display = 'block';
                 } else if (status === 'error') {
-                    addStepLine('fa-solid fa-triangle-exclamation', `Lỗi: ${d.error || 'Không xác định'}`, 'error');
+                    if (!fullText) bubbleEl.style.display = 'none';
+                    addStepLine('fa-solid fa-triangle-exclamation', `Lỗi: ${escapeHtml(d.error || 'Không xác định')}`, 'error');
                 }
             }
 
@@ -543,6 +603,8 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ messages: conversationHistory, stream: true })
             });
+
+            if (!response.ok) throw new Error(`máy chủ trả về mã ${response.status}, hãy tải lại trang`);
 
             const reader = response.body.getReader();
             const decoder = new TextDecoder();
@@ -571,12 +633,8 @@
                         // Xử lý câu trả lời đang stream
                         if (data.step === 'answer' && data.status === 'streaming') {
                             fullText += data.data.chunk;
-                            if (data.data.citations) citationsData = data.data.citations;
-
                             bubbleEl.style.display = 'block';
-                            const processed = parseCitations(fullText, citationsData);
-                            bubbleEl.innerHTML = marked.parse(processed);
-                            bubbleEl.querySelectorAll("pre code").forEach(el => hljs.highlightElement(el));
+                            bubbleEl.innerHTML = renderAnswer(fullText, citationsData);
                             chatBox.scrollTop = chatBox.scrollHeight;
                         }
 
@@ -587,9 +645,7 @@
                             // "context_ready" trước đó; vẫn merge thêm nếu backend
                             // có gửi kèm để chắc chắn không bị thiếu.
                             if (data.data.citations) citationsData = data.data.citations;
-                            const processed = parseCitations(fullText, citationsData);
-                            bubbleEl.innerHTML = marked.parse(processed);
-                            bubbleEl.querySelectorAll("pre code").forEach(el => hljs.highlightElement(el));
+                            bubbleEl.innerHTML = renderAnswer(fullText, citationsData);
 
                             updateSidebar(citationsData);
                             addStepLine('fa-solid fa-circle-check', 'Hoàn tất câu trả lời', 'done');
@@ -605,7 +661,7 @@
             }
         } catch (err) {
             bubbleEl.style.display = 'block';
-            bubbleEl.innerHTML = `<span style="color:#dc2626"><i class="fa-solid fa-triangle-exclamation"></i> Lỗi kết nối: ${err.message}</span>`;
+            bubbleEl.innerHTML = `<span style="color:#dc2626"><i class="fa-solid fa-triangle-exclamation"></i> Lỗi kết nối: ${escapeHtml(err.message)}</span>`;
         } finally {
             sendBtn.disabled = false;
             userInput.focus();
@@ -623,6 +679,8 @@
         chatBox.appendChild(row);
         chatBox.scrollTop = chatBox.scrollHeight;
     }
+
+    resetConversation();
 </script>
 
 </body></html>

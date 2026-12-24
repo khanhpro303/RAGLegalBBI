@@ -4,6 +4,7 @@ import re
 from typing import List, Dict, Any, Generator, Optional
 from services.Chat import ChatService
 from services.Search import SearchService
+from services.HieuLuc import today_vn
 
 # Định nghĩa Tool cho LLM
 SEARCH_TOOLS = [
@@ -53,8 +54,8 @@ SUB_QUERY_SCHEMA = {
                 "reasoning": {"type": "string",'description': "suy luận ngắn gọn"},
                 "queries": {"type": "array", "items": {"type": "string"}}
             },
-            "required": ["queries"],
-            "additionalProperties": True
+            "required": ["reasoning", "queries"],
+            "additionalProperties": False
         }
     }
 }
@@ -74,7 +75,23 @@ class RAGPipeline:
         """Format context thành dạng [1]: content, [2]: content..."""
         if not docs:
             return "Không có thông tin ngữ cảnh nào."
-        return "\n\n".join([f"[{i + 1}]: {d.get('content', '')}" for i, d in enumerate(docs)])
+        return "\n\n".join([
+            f"[{i + 1}]: {d.get('content', '')}{self._format_validity(d)}" for i, d in enumerate(docs)
+        ])
+
+    def _format_validity(self, doc: Dict) -> str:
+        """Số hiệu và tình trạng hiệu lực, để LLM không áp dụng nhầm văn bản cũ."""
+        meta = doc.get("metadata", {})
+        lines = []
+        if meta.get("doc_num"):
+            lines.append(f"Số hiệu: {meta['doc_num']}")
+        if meta.get("eff_status"):
+            lines.append(f"Tình trạng khi thu thập: {meta['eff_status']}")
+        if meta.get("eff_from"):
+            lines.append(f"Hiệu lực từ: {meta['eff_from']}")
+        if doc.get("notice"):
+            lines.append(f"LƯU Ý HIỆU LỰC: {doc['notice']}")
+        return "".join(f"\n({line})" for line in lines)
 
     def _deduplicate_docs(self, docs: List[Dict]) -> List[Dict]:
         """Loại bỏ các document trùng lặp dựa trên chunk_id."""
@@ -97,6 +114,15 @@ class RAGPipeline:
         return ""
 
 
+    def _system_prompt(self) -> str:
+        return (
+            f"Hôm nay là ngày {today_vn():%d/%m/%Y}. "
+            "Bạn là trợ lý pháp luật nội bộ cho phòng kế toán của một doanh nghiệp Việt Nam, chuyên về thuế, "
+            "hóa đơn chứng từ, chế độ kế toán, lao động tiền lương và bảo hiểm bắt buộc. "
+            "Hãy trả lời chính xác, chuyên nghiệp, chỉ dựa trên ngữ cảnh được cung cấp. "
+            "Nếu không tìm thấy thông tin trong ngữ cảnh, hãy nói rõ là không có thông tin."
+        )
+
     def _build_context_message(self, context_docs: List[Dict]) -> Dict[str, str]:
         """Tạo 1 system/user message chứa ngữ cảnh + quy tắc trích dẫn,
         được chèn vào NGAY TRƯỚC lượt hội thoại của user để LLM luôn thấy
@@ -104,10 +130,19 @@ class RAGPipeline:
         context_text = self._format_context(context_docs)
         return {
             "role": "system",
-            "content": f"""Bạn là trợ lý pháp lý thông minh. Hãy trả lời chính xác, chuyên nghiệp dựa trên ngữ cảnh được cung cấp. 
-            Nếu không tìm thấy thông tin trong ngữ cảnh, hãy nói rõ là không có thông tin.
-            Dựa trên ngữ cảnh pháp lý sau để trả lời câu hỏi mới nhất của người dùng trong hội thoại:
+            "content": f"""{self._system_prompt()}
+
+Dựa trên ngữ cảnh pháp lý sau để trả lời câu hỏi mới nhất của người dùng trong hội thoại:
 {context_text}
+
+CÁCH TRẢ LỜI CHO KẾ TOÁN:
+- Mở đầu bằng kết luận ngắn, dùng được ngay. Sau đó nêu căn cứ (số hiệu văn bản, Điều, Khoản) rồi cách áp dụng.
+- Nêu rõ thời hạn, mức tiền, thuế suất, hồ sơ, chứng từ nếu ngữ cảnh có. KHÔNG tự đưa ra con số không có trong ngữ cảnh.
+- Nếu đáp án phụ thuộc kỳ tính thuế, năm tài chính, loại hình doanh nghiệp hoặc phương pháp tính thuế mà
+  người dùng chưa nói, hãy nêu giả định đang dùng và đáp án khác đi thế nào.
+- Khi hai văn bản quy định khác nhau, ưu tiên văn bản đang có hiệu lực tại kỳ mà người dùng hỏi.
+- Nếu dùng nguồn có dòng "LƯU Ý HIỆU LỰC", PHẢI nói với người dùng rằng văn bản đó đã hoặc sẽ bị thay thế,
+  bởi văn bản nào, từ ngày nào. Chỉ áp dụng văn bản cũ cho kỳ trước ngày đó.
 
 QUY TẮC TRÍCH DẪN BẮT BUỘC:
 - Mọi thông tin lấy từ ngữ cảnh đều phải trích dẫn nguồn.
@@ -127,11 +162,6 @@ QUY TẮC TRÍCH DẪN BẮT BUỘC:
         messages: lịch sử hội thoại dạng [{"role": "user"/"assistant", "content": "..."}]
         theo đúng thứ tự thời gian, không cần chứa system prompt (pipeline tự thêm).
         """
-
-        system_prompt = (
-            "Bạn là trợ lý pháp lý thông minh. Hãy trả lời chính xác, chuyên nghiệp dựa trên ngữ cảnh được cung cấp. "
-            "Nếu không tìm thấy thông tin trong ngữ cảnh, hãy nói rõ là không có thông tin."
-        )
 
         # Lọc bỏ mọi system message người dùng gửi lên (pipeline tự quản lý system prompt)
         conversation = [m for m in messages if m.get("role") in ("user", "assistant") and m.get("content")]
@@ -159,7 +189,9 @@ QUY TẮC TRÍCH DẪN BẮT BUỘC:
     f"(vd: hai chủ đề pháp lý khác nhau, không chia sẻ chung điều kiện/chủ thể).\n"
     f"3. Nếu câu hỏi gốc chỉ có MỘT ý chính, hoặc các ý nhỏ gắn chặt với nhau và không thể tách rời "
     f"mà vẫn giữ đủ nghĩa, hãy trả về DUY NHẤT 1 sub-query giống với câu hỏi gốc (diễn đạt lại rõ hơn "
-    f"nếu cần) thay vì cố tách ra nhiều ý.\n\n"
+    f"nếu cần) thay vì cố tách ra nhiều ý.\n"
+    f"4. Viết đầy đủ các từ viết tắt kế toán, thuế (vd: TNDN = thu nhập doanh nghiệp, GTGT = giá trị gia tăng, "
+    f"TNCN = thu nhập cá nhân, TSCĐ = tài sản cố định, BHXH = bảo hiểm xã hội, HĐĐT = hóa đơn điện tử).\n\n"
     f"Trả về kết quả dưới dạng JSON thuần túy với key 'queries'.\n\n"
 )
 
@@ -168,7 +200,7 @@ QUY TẮC TRÍCH DẪN BẮT BUỘC:
             # stream=False -> ChatService yield đúng 1 lần: response.choices[0].message
             for message in self.chat_service.generate_response(
                 messages=[
-                    {"role": "system", "content": system_prompt + sub_query_prompt},
+                    {"role": "system", "content": self._system_prompt() + "\n\n" + sub_query_prompt},
                     *messages
                 ],
                 
@@ -178,7 +210,7 @@ QUY TẮC TRÍCH DẪN BẮT BUỘC:
                 
                 sub_query_response = json.loads(message.content)
 
-            sub_queries = sub_query_response.get("queries",[])
+            sub_queries = sub_query_response.get("queries") or [question]
         except Exception as e:
             print(f"Lỗi khi parse sub-queries: {e}")
             sub_queries = [question]
@@ -191,12 +223,20 @@ QUY TẮC TRÍCH DẪN BẮT BUỘC:
         yield {"step": "retrieval", "status": "processing", "data": None}
 
         retrieved_docs = []
+        search_errors = []
         for sq in sub_queries:
             try:
                 docs = self.search_service.semantic_search(query=sq, top_k=10)
                 retrieved_docs.extend(docs)
             except Exception as e:
-                print(f"Lỗi search cho query '{sq}': {e}")
+                print(f"Lỗi tìm kiếm: {e}")
+                search_errors.append(str(e))
+
+        # Mọi truy vấn đều lỗi: dừng và báo, không để LLM trả lời khi chưa tra cứu được gì
+        if search_errors and len(search_errors) == len(sub_queries):
+            yield {"step": "answer", "status": "error",
+                   "data": {"error": f"Không tra cứu được kho văn bản: {search_errors[0]}"}}
+            return
 
         unique_docs = self._deduplicate_docs(retrieved_docs)
         context_docs = unique_docs[:self.MAX_CONTEXT_CHUNKS]
@@ -239,14 +279,14 @@ QUY TẮC TRÍCH DẪN BẮT BUỘC:
         # Cấu trúc: [system prompt, system context+quy tắc trích dẫn, ...toàn bộ hội thoại gốc]
         # Giữ nguyên multi-turn để LLM hiểu đúng mạch hội thoại, thay vì gộp hết vào 1 user message.
         llm_messages = [
-            # {"role": "system", "content": system_prompt},
             self._build_context_message(context_docs),
             *conversation,
         ]
 
         full_answer = ""
 
-        for iteration in range(self.MAX_TOOL_ITERATIONS):
+        # Thêm 1 lượt cuối không cho gọi tool, để luôn có câu trả lời sau khi hết lượt tra cứu
+        for iteration in range(self.MAX_TOOL_ITERATIONS + 1):
             did_tool_call = False
             did_content = False
 
@@ -258,6 +298,7 @@ QUY TẮC TRÍCH DẪN BẮT BUỘC:
                 response_stream = self.chat_service.generate_response(
                     messages=llm_messages,
                     tools=SEARCH_TOOLS,
+                    tool_choice="auto" if iteration < self.MAX_TOOL_ITERATIONS else "none",
                     stream=True,
                 )
             except Exception as e:
@@ -285,10 +326,8 @@ QUY TẮC TRÍCH DẪN BẮT BUỘC:
                         yield {
                             "step": "answer",
                             "status": "streaming",
-                            "data": {
-                                "chunk": piece,
-                                "citations": citation_map,
-                            },
+                            # citations đã gửi ở "context_ready"; gửi lại theo từng mẩu chữ rất nặng
+                            "data": {"chunk": piece},
                         }
 
                     # --- Tool call (có thể tới theo từng mảnh nhỏ) ---
@@ -415,6 +454,11 @@ QUY TẮC TRÍCH DẪN BẮT BUỘC:
 
             yield {"step": "tool_call", "status": "done", "data": None}
             # loop tiếp -> gọi lại LLM với context mới
+
+        if not full_answer.strip():
+            yield {"step": "answer", "status": "error",
+                   "data": {"error": "Mô hình không trả về câu trả lời. Hãy thử lại hoặc diễn đạt khác."}}
+            return
 
         # ==========================================
         # KẾT THÚC: phát tín hiệu answer/done thật sự

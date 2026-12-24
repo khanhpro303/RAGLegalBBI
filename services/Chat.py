@@ -7,9 +7,10 @@ from services.OpenAIExtended import OpenAIExtended
 load_dotenv()
 
 # --- CẤU HÌNH CHAT ---
-CHAT_MODEL_NAME = os.getenv('CHAT_MODEL_NAME', 'icmodel/icom-model-llm-ic-v3.5-27b-awq')
-CHAT_BASE_URL = os.getenv("CHAT_BASE_URL", "http://10.9.3.241:30040/v1")
+CHAT_MODEL_NAME = os.getenv('CHAT_MODEL_NAME', 'qwen/qwen3-4b')
+CHAT_BASE_URL = os.getenv("CHAT_BASE_URL", "http://localhost:1234/v1")
 CHAT_API_KEY = os.getenv("CHAT_API_KEY", 'dont need')
+CHAT_DISABLE_THINKING = os.getenv("CHAT_DISABLE_THINKING", "on").strip().lower() != "off"
 
 # --- CẤU HÌNH EMBEDDING ---
 EMBEDDING_MODEL_NAME = os.getenv('EMBEDDING_MODEL_NAME', 'text-embedding-qwen3-embedding-0.6b')
@@ -50,16 +51,13 @@ class ChatService:
             self.rerank_client = None
 
     def get_embedding(self, text: str) -> List[float]:
-        """Lấy vector embedding từ model."""
-        try:
-            response = self.embedding_client.embeddings.create(
-                model=EMBEDDING_MODEL_NAME,
-                input=text
-            )
-            return response.data[0].embedding
-        except Exception as e:
-            print(f"Lỗi embedding: {e}")
-            return []
+        """Lấy vector embedding từ model. Lỗi được ném ra để pipeline báo cho người dùng,
+        thay vì trả rỗng khiến bot kết luận nhầm là "không có quy định"."""
+        response = self.embedding_client.embeddings.create(
+            model=EMBEDDING_MODEL_NAME,
+            input=text
+        )
+        return response.data[0].embedding
 
     def get_rerank_scores(self, query: str, documents: List[str]) -> List[float]:
         """
@@ -98,23 +96,21 @@ class ChatService:
         messages: List[Dict[str, str]], 
         tools: Optional[List[Dict[str, Any]]] = None,
         response_format: Optional[Dict[str, str]] = None,
-        stream: bool = False
+        stream: bool = False,
+        tool_choice: str = "auto"
     ) -> Generator[Any, None, None]:
         """Gọi LLM chat completion."""
         kwargs = {
             "model": CHAT_MODEL_NAME,
             "messages": messages,
             "stream": stream,
-            "extra_body": {
-                "chat_template_kwargs": {
-                    "enable_thinking": False
-                }
-            }
         }
+        if CHAT_DISABLE_THINKING:
+            kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
 
         if tools:
             kwargs["tools"] = tools
-            kwargs["tool_choice"] = "auto"
+            kwargs["tool_choice"] = tool_choice
         
         if response_format:
             kwargs["response_format"] = response_format

@@ -1,5 +1,6 @@
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from typing import Optional, List, Literal
@@ -8,9 +9,11 @@ import os
 import queue
 import threading
 import asyncio
+from services.Auth import require_user
 from services.RAGPipeline import RAGPipeline
 
-app = FastAPI(title="Legal RAG API")
+app = FastAPI(title="Legal RAG API", docs_url=None, redoc_url=None, openapi_url=None)
+app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
 
 pipeline = RAGPipeline()
@@ -29,7 +32,7 @@ class ChatRequest(BaseModel):
     stream: bool = True
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.get("/", response_class=HTMLResponse, dependencies=[Depends(require_user)])
 async def read_root(request: Request):
     return templates.TemplateResponse(
         request=request,
@@ -60,7 +63,7 @@ def _run_pipeline_in_thread(conversation: List[dict], stream: bool, out_queue: "
         out_queue.put(_SENTINEL)
 
 
-@app.post("/chat")
+@app.post("/chat", dependencies=[Depends(require_user)])
 async def chat_endpoint(req: ChatRequest):
     if not req.messages:
         return JSONResponse(status_code=400, content={"error": "messages không được để trống."})
@@ -90,7 +93,6 @@ async def chat_endpoint(req: ChatRequest):
                     if event is _SENTINEL:
                         break
 
-                    print(f"Event: {event}")
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
                 yield "data: [DONE]\n\n"

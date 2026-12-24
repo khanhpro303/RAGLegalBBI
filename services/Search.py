@@ -5,12 +5,12 @@ import json
 import re
 from typing import List, Optional, Dict, Any
 from services.Chat import ChatService # Để lấy embedding
+from services.HieuLuc import ValidityChecker, normalize_doc_num
 
 DATA_DIR           = "data"
 FAISS_INDEX_FILE   = os.path.join(DATA_DIR, "faiss.index")
 FAISS_ID_MAP_FILE  = os.path.join(DATA_DIR, "faiss_id_map.json")
 CHUNK_MAP_FILE     = os.path.join(DATA_DIR, "chunk_map.json")
-ARTICLE_MAP_FILE   = os.path.join(DATA_DIR, "article_index_map.json")
 CHUNKS_FILE        = os.path.join(DATA_DIR, "chunks.json")
 
 class SearchService:
@@ -29,9 +29,15 @@ class SearchService:
         with open(CHUNK_MAP_FILE, "r", encoding="utf-8") as f:
             self.chunk_map = json.load(f)
             
-        with open(ARTICLE_MAP_FILE, "r", encoding="utf-8") as f:
-            self.article_index_map = json.load(f)
-            
+        self.chunk_to_faiss = {cid: fid for fid, cid in self.faiss_id_map.items()}
+        self.doc_chunks: Dict[str, List[str]] = {}   # số hiệu -> chunk_id
+        self.doc_titles: Dict[str, str] = {}         # số hiệu -> tên văn bản
+        for chunk_id, meta in self.chunk_map.items():
+            doc_num = normalize_doc_num(meta.get("doc_num"))
+            self.doc_chunks.setdefault(doc_num, []).append(chunk_id)
+            self.doc_titles.setdefault(doc_num, self._normalize_doc_ref(meta.get("title", "")))
+        self.validity = ValidityChecker(set(self.doc_chunks))
+
         # Load chunks text (nếu cần thiết cho việc hiển thị nhanh, otherwise lấy từ chunk_map)
         self.chunks_text_map = {}
         if os.path.exists(CHUNKS_FILE):
@@ -39,6 +45,35 @@ class SearchService:
                 all_chunks = json.load(f)
             for c in all_chunks:
                 self.chunks_text_map[c["chunk_id"]] = c.get("embed_text", "")
+        elif not any(meta.get("content") for meta in self.chunk_map.values()):
+            raise FileNotFoundError(
+                f"Thiếu {CHUNKS_FILE}: không có nội dung điều luật thì bot chỉ thấy tên văn bản."
+            )
+
+    def _embed_query(self, query: str) -> np.ndarray:
+        """Vector câu hỏi, chuẩn hóa như lúc tạo index để điểm số là cosine."""
+        vec = np.array([self.chat_service.get_embedding(query)], dtype=np.float32)
+        if vec.shape[1] != self.index.d:
+            raise ValueError(
+                f"Embedding trả về {vec.shape[1]} chiều nhưng index cần {self.index.d}. "
+                "Kiểm tra EMBEDDING_MODEL_NAME, phải là Qwen3-Embedding-0.6B."
+            )
+        faiss.normalize_L2(vec)
+        return vec
+
+    def _find_doc_chunks(self, doc_ref: str) -> List[str]:
+        """Các chunk của văn bản được nhắc tới: khớp đúng số hiệu, không có thì khớp theo tên."""
+        if not (doc_ref or "").strip():
+            return []
+        exact = self.doc_chunks.get(normalize_doc_num(self._extract_doc_num(doc_ref) or doc_ref))
+        if exact:
+            return exact
+        ref = self._normalize_doc_ref(doc_ref)
+        same_title = [n for n, title in self.doc_titles.items() if title == ref]
+        doc_nums = same_title or [
+            n for n, title in self.doc_titles.items() if ref in title or normalize_doc_num(ref) in n
+        ]
+        return [cid for n in doc_nums for cid in self.doc_chunks[n]]
 
     def _get_chunk_content(self, chunk_id: str) -> str:
         """Lấy nội dung full của chunk."""
@@ -62,11 +97,7 @@ class SearchService:
         3. Rerank kết quả.
         """
         # 1. Embedding
-        vec = self.chat_service.get_embedding(query)
-        if not vec:
-            return []
-        
-        vec_np = np.array([vec], dtype=np.float32)
+        vec_np = self._embed_query(query)
         
         # 2. FAISS Search
         scores, ids = self.index.search(vec_np, min(top_k * 2, self.index.ntotal)) # Lấy nhiều hơn để rerank
@@ -115,6 +146,7 @@ class SearchService:
                 "chunk_id": item["chunk_id"],
                 "score": item["final_score"],
                 "metadata": item["metadata"],
+                "notice": self.validity.notice(item["metadata"].get("doc_num")),
                 "content": item["content"] # Nội dung đầy đủ để đưa vào context
             })
             
@@ -132,89 +164,34 @@ class SearchService:
         Tìm kiếm trong văn bản cụ thể (dùng cho tool).
         Hỗ trợ lọc theo Số hiệu, Điều, Khoản trước khi Semantic Rank.
         """
-        extracted_doc_num = self._extract_doc_num(doc_ref)
-        ref_norm = self._normalize_doc_ref(extracted_doc_num or doc_ref)
-        
-        # 1. Lọc chunk_map theo doc_ref
-        matched_ids: List[str] = []
-        
-        # Ưu tiên match chính xác doc_num
-        if extracted_doc_num:
-            extracted_norm = self._normalize_doc_ref(extracted_doc_num)
-            for chunk_id, meta in self.chunk_map.items():
-                doc_num_norm = self._normalize_doc_ref(meta.get("doc_num", ""))
-                if doc_num_norm == extracted_norm:
-                    matched_ids.append(chunk_id)
-        
-        # Fallback match mờ nếu không tìm thấy
-        if not matched_ids:
-            for chunk_id, meta in self.chunk_map.items():
-                doc_num_norm = self._normalize_doc_ref(meta.get("doc_num", ""))
-                title_norm = self._normalize_doc_ref(meta.get("title", ""))
-                if (ref_norm in doc_num_norm or ref_norm in title_norm or 
-                    doc_num_norm in ref_norm or title_norm in ref_norm):
-                    matched_ids.append(chunk_id)
-                    
+        # 1. Lọc theo văn bản
+        matched_ids = self._find_doc_chunks(doc_ref)
         if not matched_ids:
             return []
-            
-        # 2. Lọc theo Điều/Khoản nếu có
-        if article_filter:
-            dieu_norm = self._normalize_doc_ref(article_filter)
-            # Thử match key trong article_index_map trước
-            doc_id = self.chunk_map[matched_ids[0]].get("doc_id")
-            article_key = f"{doc_id}|{article_filter.strip()}"
-            
-            faiss_ids_for_article = self.article_index_map.get(article_key)
-            if faiss_ids_for_article:
-                ids_from_article = {
-                    self.faiss_id_map[fid] for fid in faiss_ids_for_article 
-                    if fid in self.faiss_id_map
-                }
-                matched_ids = [cid for cid in matched_ids if cid in ids_from_article]
-            else:
-                # Fallback scan metadata
-                matched_ids = [
-                    cid for cid in matched_ids 
-                    if dieu_norm in self._normalize_doc_ref(self.chunk_map[cid].get("article", ""))
+
+        # 2. Lọc theo Điều/Khoản nếu có. So khớp đúng số, để "Điều 1" không dính "Điều 10".
+        # Không khớp thì bỏ bộ lọc, tìm trong cả văn bản.
+        for field, wanted in (("article", article_filter), ("clause", clause_filter)):
+            number = self._leading_number(wanted)
+            if number:
+                filtered = [
+                    cid for cid in matched_ids
+                    if self._leading_number(self.chunk_map[cid].get(field)) == number
                 ]
-        
-        if clause_filter:
-            khoan_norm = self._normalize_doc_ref(clause_filter)
-            matched_ids = [
-                cid for cid in matched_ids 
-                if khoan_norm in self._normalize_doc_ref(self.chunk_map[cid].get("clause", ""))
-            ]
-            
-        if not matched_ids:
-            return []
-            
-        # 3. Semantic Ranking trong tập đã lọc
-        # Nếu chỉ còn 1 ít kết quả sau lọc, có thể trả về luôn hoặc vẫn embed để sort
+                matched_ids = filtered or matched_ids
+
+        # 3. Semantic ranking CHỈ trong tập đã lọc
         if len(matched_ids) > 1:
-            vec = self.chat_service.get_embedding(query)
-            if vec:
-                vec_np = np.array([vec], dtype=np.float32)
-                chunk_to_faiss = {v: k for k, v in self.faiss_id_map.items()}
-                matched_faiss_ids = [chunk_to_faiss[cid] for cid in matched_ids if cid in chunk_to_faiss]
-                
-                if matched_faiss_ids:
-                    # Search trên toàn index nhưng chỉ quan tâm các id trong matched_faiss_ids
-                    # Hoặc tạo temp index (phức tạp), ở đây ta search rộng rồi filter
-                    k_search = min(len(matched_faiss_ids) + 5, self.index.ntotal)
-                    scores, ids = self.index.search(vec_np, k_search)
-                    
-                    scored_matches = []
-                    faiss_id_set = set(matched_faiss_ids)
-                    
-                    for score, fid in zip(scores[0], ids[0]):
-                        if fid in faiss_id_set and float(score) >= self.threshold:
-                            cid = self.faiss_id_map[int(fid)]
-                            scored_matches.append((float(score), cid))
-                    
-                    scored_matches.sort(reverse=True)
-                    matched_ids = [cid for _, cid in scored_matches[:top_k]]
-        
+            faiss_ids = [self.chunk_to_faiss[cid] for cid in matched_ids if cid in self.chunk_to_faiss]
+            if faiss_ids:
+                selector = faiss.IDSelectorBatch(np.array(faiss_ids, dtype=np.int64))
+                _, ids = self.index.search(
+                    self._embed_query(query),
+                    min(top_k, len(faiss_ids)),
+                    params=faiss.SearchParameters(sel=selector),
+                )
+                matched_ids = [self.faiss_id_map[int(fid)] for fid in ids[0] if fid >= 0]
+
         # 4. Build result
         results = []
         for cid in matched_ids[:top_k]:
@@ -224,6 +201,7 @@ class SearchService:
                 "chunk_id": cid,
                 "score": 1.0, # Default score cao vì đã filter thủ công
                 "metadata": meta,
+                "notice": self.validity.notice(meta.get("doc_num")),
                 "content": content,
                 "source": "doc_ref_search"
             })
@@ -234,11 +212,16 @@ class SearchService:
         if not text: return ""
         return re.sub(r'\s+', ' ', text.strip().lower())
 
+    def _leading_number(self, text: Optional[str]) -> Optional[str]:
+        """Số Điều/Khoản đầu tiên: "Điều 74" -> "74", "Khoản 1a" -> "1a", "2." -> "2"."""
+        match = re.search(r'\d+[a-zđ]?\b', (text or "").lower())
+        return match.group(0) if match else None
+
     def _extract_doc_num(self, text: str) -> Optional[str]:
         if not text: return None
         match = re.search(
-            r'\d+[A-Za-z]*\s*/\s*\d{4}\s*/\s*[A-ZĐƯƠ]+(?:-[A-ZĐƯƠ]+)*',
-            text, flags=re.UNICODE
+            r'\d+[A-Za-z]*\s*/\s*\d{4}\s*/\s*[A-ZĐƯƠ]+\d*(?:-[A-ZĐƯƠ]+\d*)*',
+            text, flags=re.IGNORECASE
         )
         if not match: return None
         raw = match.group(0)
