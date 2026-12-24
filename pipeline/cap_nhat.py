@@ -93,7 +93,7 @@ class CapNhat:
                     doi[doc_id] = thay_doi
             elif trang_thai(item) in CON_DUNG and ngay(item.get("issueDate")) >= self.tu_ngay:
                 if self._nen_thu(doc_id):
-                    moi.append(item)
+                    moi.append({k: item.get(k) for k in ("id", "docNum", "title")})
         # Không thấy trong danh sách chưa chắc là đã mất, nên chỉ hỏi lại từng văn bản
         vang = [d for d in trong_kho if d not in da_thay]
         if len(vang) > 0.05 * len(trong_kho):
