@@ -141,8 +141,8 @@ CÁCH TRẢ LỜI CHO KẾ TOÁN:
 - Nếu đáp án phụ thuộc kỳ tính thuế, năm tài chính, loại hình doanh nghiệp hoặc phương pháp tính thuế mà
   người dùng chưa nói, hãy nêu giả định đang dùng và đáp án khác đi thế nào.
 - Khi hai văn bản quy định khác nhau, ưu tiên văn bản đang có hiệu lực tại kỳ mà người dùng hỏi.
-- Nếu dùng nguồn có dòng "LƯU Ý HIỆU LỰC", PHẢI nói với người dùng rằng văn bản đó đã hoặc sẽ bị thay thế,
-  bởi văn bản nào, từ ngày nào. Chỉ áp dụng văn bản cũ cho kỳ trước ngày đó.
+- Nếu dùng nguồn có dòng "LƯU Ý HIỆU LỰC", PHẢI nói với người dùng rằng văn bản đó hết hiệu lực, đã hoặc sẽ bị thay thế,
+  từ ngày nào và bởi văn bản nào nếu dòng đó có ghi. Chỉ áp dụng văn bản cũ cho kỳ trước ngày đó.
 
 QUY TẮC TRÍCH DẪN BẮT BUỘC:
 - Mọi thông tin lấy từ ngữ cảnh đều phải trích dẫn nguồn.

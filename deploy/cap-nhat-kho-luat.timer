@@ -1,0 +1,11 @@
+[Unit]
+Description=Cap nhat kho luat moi tuan, 1 gio sang Chu nhat gio Viet Nam
+
+[Timer]
+OnCalendar=Sun *-*-* 01:00:00 Asia/Ho_Chi_Minh
+# May tat luc do thi chay ngay khi bat lai
+Persistent=true
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target

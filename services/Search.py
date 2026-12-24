@@ -69,7 +69,7 @@ class SearchService:
                 "chunk_id": item["chunk_id"],
                 "score": item["final_score"],
                 "metadata": item["metadata"],
-                "notice": self.validity.notice(item["metadata"].get("doc_num")),
+                "notice": self.validity.notice(item["metadata"].get("doc_num"), meta=item["metadata"]),
                 "content": item["content"] # Nội dung đầy đủ để đưa vào context
             })
             
@@ -117,7 +117,7 @@ class SearchService:
                 "chunk_id": chunks[i]["chunk_id"],
                 "score": 1.0, # Default score cao vì đã filter thủ công
                 "metadata": meta,
-                "notice": self.validity.notice(meta.get("doc_num")),
+                "notice": self.validity.notice(meta.get("doc_num"), meta=meta),
                 "content": chunks[i]["content"],
                 "source": "doc_ref_search"
             })

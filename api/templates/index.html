@@ -138,6 +138,8 @@
 
         .disclaimer { margin-top: 8px; font-size: 0.78rem; color: var(--text-muted); text-align: center; }
 
+        .disclaimer .stale { color: #b45309; font-weight: 600; }
+
         /* --- MAIN CHAT AREA --- */
         .main-area {
             flex: 1;
@@ -377,7 +379,7 @@
                     <i class="fa-solid fa-paper-plane"></i>
                 </button>
             </div>
-            <div class="disclaimer">Câu trả lời do AI tạo từ kho văn bản có thể chưa cập nhật. Kiểm tra hiệu lực văn bản trước khi kê khai hoặc hạch toán.</div>
+            <div class="disclaimer"><span{% if kho_luat_cu %} class="stale"{% endif %}>{{ kho_luat }}</span> Câu trả lời do AI tạo, hãy kiểm tra hiệu lực văn bản trước khi kê khai hoặc hạch toán.</div>
         </div>
     </div>
 
