@@ -1,0 +1,26 @@
+[Unit]
+Description=Tro ly phap luat noi bo cho phong ke toan
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=phapluat
+WorkingDirectory=/opt/RAGLegalBBI
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/RAGLegalBBI/venv/bin/python main.py
+Restart=on-failure
+RestartSec=10
+# May nay chay chung voi du an khac va khong co swap: bot vuot 1 GB thi chi bot bi tat roi
+# tu chay lai. Neu ca may can RAM thi he dieu hanh cung chon tat bot truoc.
+MemoryMax=1G
+OOMScoreAdjust=500
+CPUWeight=50
+# Chi duoc ghi vao kho luat
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/RAGLegalBBI/data
+
+[Install]
+WantedBy=multi-user.target

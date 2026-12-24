@@ -35,6 +35,25 @@ Mật khẩu đi qua HTTP không được mã hóa. Chỉ chạy trong mạng n�
 
 AlmaLinux, Rocky hoặc RHEL 8 có sẵn Python 3.6, quá cũ. Cài thêm bằng `dnf install python3.12` rồi dùng `python3.12 -m venv venv`.
 
+## Cài lên VPS (AlmaLinux, Rocky, RHEL 8 trở lên)
+
+Bộ cài dành cho máy chạy chung với dự án khác. Cần quyền root và 16 GB ổ trống lúc cài, xong còn khoảng 3 GB.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/khanhpro303/RAGLegalBBI/main/deploy/cai_dat.sh -o cai_dat.sh
+bash cai_dat.sh                                  # cài và tạo kho luật, đứt giữa chừng thì chạy lại
+bash /opt/RAGLegalBBI/deploy/cai_dat.sh khoa     # nhập địa chỉ API và key
+bash /opt/RAGLegalBBI/deploy/cai_dat.sh chay     # hỏi thử một câu thật, đạt thì bật bot
+```
+
+- Mọi thứ nằm trong `/opt/RAGLegalBBI`, chạy bằng tài khoản riêng `phapluat`, dịch vụ systemd `tro-ly-phap-luat`.
+- Bot có trần 1 GB RAM. Vượt trần thì chỉ bot bị tắt rồi tự chạy lại.
+- Bot chỉ nghe ở `127.0.0.1`, cổng trống đầu tiên từ 8000. Muốn cho kế toán vào thì đặt sau Cloudflare Tunnel hoặc reverse proxy có HTTPS, đừng đổi `HOST` thành `0.0.0.0`.
+- Thêm tài khoản: sửa `APP_USERS` trong `/opt/RAGLegalBBI/.env` rồi `systemctl restart tro-ly-phap-luat`.
+- Xem log: `journalctl -u tro-ly-phap-luat -n 50`.
+- Cập nhật mã nguồn: chạy lại `bash /opt/RAGLegalBBI/deploy/cai_dat.sh` rồi lệnh `chay`. Kho luật và `.env` được giữ nguyên.
+- Gỡ: `systemctl disable --now tro-ly-phap-luat`, rồi xóa `/etc/systemd/system/tro-ly-phap-luat.service`, `/opt/RAGLegalBBI` và tài khoản `phapluat`.
+
 ## Kho luật và RAM
 
 Bot chỉ đọc `data/kho.sqlite`. File này do `python -m pipeline.tao_kho` tạo từ `faiss.index` và `chunks.json`. Cuối lần chạy, lệnh in ra độ khớp so với tìm vét cạn trên index gốc; nếu dưới 95% thì đừng dùng kho đó và báo lại người bảo trì. Bot chạy ổn rồi thì có thể xóa `data.zip` và các file còn lại trong `data/`.
