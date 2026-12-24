@@ -242,7 +242,7 @@ def main() -> int:
     from services.Chat import EMBEDDING_MODEL_NAME, ChatService
     from services.Kho import Kho
 
-    client = ChatService().embedding_client
+    client = ChatService().embedding_client.with_options(max_retries=6)   # nhà cung cấp hay giới hạn tốc độ
 
     def embed(texts: List[str]) -> List[List[float]]:
         data = client.embeddings.create(model=EMBEDDING_MODEL_NAME, input=texts).data

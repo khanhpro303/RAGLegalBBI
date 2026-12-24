@@ -112,7 +112,7 @@ capnhat --thu        # đếm văn bản sẽ thêm và đổi, không sửa kho
 capnhat              # cập nhật thật, bù phần thiếu từ tháng 7/2026
 ```
 
-Luôn chạy bằng tài khoản `phapluat`, không dùng root, để bot vẫn đọc được kho. Lần đầu có thể kéo dài nhiều giờ, nên chạy trong `tmux` hoặc `screen`. Đứt giữa chừng thì chạy lại, văn bản đã thêm không phải làm lại. Mỗi đoạn mới gọi embedding một lần, nên có phí nếu thuê API.
+Luôn chạy bằng tài khoản `phapluat`, không dùng root, để bot vẫn đọc được kho. Lần đầu có thể kéo dài nhiều giờ, nên chạy trong `tmux` hoặc `screen`. Đứt giữa chừng thì chạy lại, văn bản đã thêm không phải làm lại. Mỗi đoạn mới gọi embedding một lần, nên có phí nếu thuê API. Đo ngày 24/12/2026: khoảng 2.600 văn bản mới, ước lượng từ mẫu 150 văn bản là 320 nghìn đoạn, 195 triệu ký tự, và kho lớn thêm khoảng 40%. Các tuần sau ít hơn nhiều.
 
 **Đặt lịch** 1 giờ sáng Chủ nhật (Linux có systemd). Hai file mẫu dùng thư mục `/opt/RAGLegalBBI` và tài khoản `phapluat`, sửa lại nếu khác:
 

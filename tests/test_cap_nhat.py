@@ -219,11 +219,12 @@ def test_cham_tran_thi_chia_theo_ngay_ban_hanh(he_thong, monkeypatch):
 
 def test_van_ban_hop_nhat_co_dia_phuong_khong(he_thong):
     he_thong.cong_co["hn"] = van_ban("hn", "", docType={"name": "Văn bản hợp nhất"})
+    he_thong.cong_co["hn2"] = van_ban("hn2", "Chưa xác định", docType={"name": "Văn bản hợp nhất"})
     he_thong.cong_co["hc"] = van_ban("hc", "", docType={"name": "Văn bản hành chính liên quan"})
     he_thong.cong_co["dp"] = van_ban("dp", agencyName="UBND thành phố Hà Nội")
     he_thong.cn.chay()
-    assert set(he_thong.kho.chunks) == {"moi1", "hn"}
-    assert he_thong.kho.docs["hn"]["eff_status"] == "Văn bản hợp nhất"
+    assert set(he_thong.kho.chunks) == {"moi1", "hn", "hn2"}
+    assert he_thong.kho.docs["hn2"]["eff_status"] == he_thong.kho.docs["hn"]["eff_status"] == "Văn bản hợp nhất"
     assert he_thong.cn.chay()["doi_hieu_luc"] == 0
 
 

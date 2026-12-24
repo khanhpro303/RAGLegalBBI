@@ -17,7 +17,8 @@ from urllib3.util.retry import Retry
 from services.HieuLuc import HOP_NHAT, today_vn
 
 API = "https://vbpl-bientap-gateway.moj.gov.vn/api/qtdc/public/doc"
-CON_DUNG = {"Còn hiệu lực", "Hết hiệu lực một phần", "Chưa có hiệu lực", "Chưa xác định", HOP_NHAT}
+CON_DUNG = {"Còn hiệu lực", "Hết hiệu lực một phần", "Chưa có hiệu lực", "Chưa xác định",
+            "Ngưng hiệu lực một phần", HOP_NHAT}
 RE_DIA_PHUONG = re.compile(r"UBND|HĐND|Ủy ban nhân dân|Uỷ ban nhân dân|Hội đồng nhân dân", re.I)
 NGAY_DAU = date(1945, 1, 1)
 SO_MOI_TRANG = 100  # tối đa cổng cho phép
@@ -107,10 +108,12 @@ class Cong:
 
 
 def trang_thai(item: dict) -> str:
-    """Tình trạng hiệu lực. Cổng để trống với văn bản hợp nhất, nên trả về chính tên loại đó."""
+    """Tình trạng hiệu lực. Văn bản hợp nhất thường để trống hoặc "Chưa xác định": trả về tên loại đó."""
     status = item.get("effStatus")
     name = (status.get("name") or "") if isinstance(status, dict) else ""
-    return name or (HOP_NHAT if (item.get("docType") or {}).get("name") == HOP_NHAT else "")
+    if name in ("", "Chưa xác định") and (item.get("docType") or {}).get("name") == HOP_NHAT:
+        return HOP_NHAT
+    return name
 
 
 def cua_dia_phuong(item: dict) -> bool:
