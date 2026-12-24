@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from pipeline import cap_nhat, vbpl
+from services.HieuLuc import today_vn
 
 HTML = """
 <div><table><tr><td>BỘ TÀI CHÍNH</td><td>CỘNG HÒA XÃ HỘI</td></tr></table>
@@ -65,11 +66,13 @@ def he_thong(tmp_path):
 
     def request(method, url, json=None, timeout=None):
         if method == "POST":
+            assert json["agencyLevel"] == "TRUNG_UONG"
             start = (json["pageNumber"] - 1) * json["pageSize"]
-            items = [{k: v for k, v in d.items() if k != "documentContent"} for d in cong_co.values()]
-            data = {"total": len(items) + cong.lech_tong, "items": items[start:start + json["pageSize"]]}
+            items = [{k: v for k, v in d.items() if k not in ("documentContent", "effTo")} for d in cong_co.values()
+                     if json["issueDateFrom"] <= d["issueDate"] <= json["issueDateTo"]]
+            data = {"total": min(len(items) + cong.lech_tong, vbpl.TRAN), "items": items[start:start + json["pageSize"]]}
         else:
-            data = cong_co.get(url.rsplit("/", 1)[1])
+            data = cong_co.get(url.removeprefix(vbpl.API + "/"))
         return NS(status_code=200 if data else 404, raise_for_status=lambda: None, json=lambda: {"data": data})
 
     cong.http = NS(request=request)
@@ -88,7 +91,8 @@ def test_tach_doan_giu_dieu_khoan_va_cau_dan():
     assert texts[5] == "Thông tư 7 - PHỤ LỤC I: Mẫu số 01."
     assert len(chunks) == 6 and len({c["chunk_id"] for c in chunks}) == 6
     assert chunks[2]["metadata"] == {"title": "Thông tư 7", "doc_num": "7/2026/TT-BTC", "doc_id": "7",
-                                     "eff_status": "Còn hiệu lực", "article": "Điều 2", "clause": "2"}
+                                     "eff_status": "Còn hiệu lực", "issue_date": "2026-08-01T00:00:00",
+                                     "article": "Điều 2", "clause": "2"}
 
 
 def test_tach_doan_van_ban_khong_co_class_va_doan_dai():
@@ -162,6 +166,7 @@ def test_embedding_sap_giua_chung_thi_dung_som(he_thong):
 
 
 def test_kiem_tra(he_thong):
+    he_thong.cong_co["moi1"]["issueDate"] = f"{today_vn()}T00:00:00"
     cap_nhat.kiem_tra(he_thong.cn)
 
 
@@ -191,3 +196,39 @@ def test_cap_nhat_kho_that_khi_bot_dang_chay(he_thong, search, data_dir):
     assert he_thong.cn.kho.danh_sach_van_ban()[cu]["eff_status"] is None    # vắng trong danh sách: giữ nguyên
     search.chat_service.get_embedding = lambda text: [0, 0, 0, 0, 0, 0, 1, 0]
     assert search.semantic_search("q", top_k=3)[0]["metadata"]["doc_id"] == "moi1"
+
+
+def test_dieu_mot_cau_van_duoc_giu():
+    html = ('<p class="prov-article">Điều 1. Đính chính phụ lục.</p><p class="prov-article">Điều 2. Có hiệu lực từ ngày ký.</p>'
+            '<p class="prov-article">Điều 3. Phí</p><p class="prov-item">a) Mức một</p>')
+    texts = [c["embed_text"] for c in vbpl.tach_doan(van_ban("7", html=html))]
+    assert texts == ["Thông tư 7 - Điều 1. Đính chính phụ lục.", "Thông tư 7 - Điều 2. Có hiệu lực từ ngày ký.",
+                     "Thông tư 7 - Điều 3. Phí - Điểm a: Mức một"]
+
+
+def test_cham_tran_thi_chia_theo_ngay_ban_hanh(he_thong, monkeypatch):
+    monkeypatch.setattr(vbpl, "TRAN", 4)
+    for i in range(9):
+        he_thong.cong_co[f"n{i}"] = van_ban(f"n{i}", issue=f"2015-0{i + 1}-11")
+    del he_thong.cong_co["cu5"], he_thong.cong_co["cu4"], he_thong.cong_co["cu3"], he_thong.cong_co["cu2"]
+    del he_thong.cong_co["moi-het"]
+    assert {i["id"] for i in he_thong.cong.danh_sach()} == set(he_thong.cong_co)
+
+
+def test_van_ban_hop_nhat_co_dia_phuong_khong(he_thong):
+    he_thong.cong_co["hn"] = van_ban("hn", "", docType={"name": "Văn bản hợp nhất"})
+    he_thong.cong_co["hc"] = van_ban("hc", "", docType={"name": "Văn bản hành chính liên quan"})
+    he_thong.cong_co["dp"] = van_ban("dp", agencyName="UBND thành phố Hà Nội")
+    he_thong.cn.chay()
+    assert set(he_thong.kho.chunks) == {"moi1", "hn"}
+    assert he_thong.kho.docs["hn"]["eff_status"] == "Văn bản hợp nhất"
+    assert he_thong.cn.chay()["doi_hieu_luc"] == 0
+
+
+def test_kho_goc_chua_ghi_hieu_luc_thi_lan_dau_khong_bi_chan(he_thong):
+    for d in he_thong.kho.docs.values():
+        d["eff_status"] = None
+    for i in (1, 2, 3):
+        he_thong.cong_co[f"cu{i}"]["effStatus"] = {"name": "Hết hiệu lực toàn bộ"}
+    kq = he_thong.cn.chay()
+    assert (kq["het_hieu_luc"], kq["doi_hieu_luc"]) == (3, 0)

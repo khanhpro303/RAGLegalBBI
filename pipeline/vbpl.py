@@ -14,12 +14,13 @@ from bs4 import BeautifulSoup, Tag
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from services.HieuLuc import today_vn
+from services.HieuLuc import HOP_NHAT, today_vn
 
 API = "https://vbpl-bientap-gateway.moj.gov.vn/api/qtdc/public/doc"
-CON_DUNG = {"Còn hiệu lực", "Hết hiệu lực một phần", "Chưa có hiệu lực"}
+CON_DUNG = {"Còn hiệu lực", "Hết hiệu lực một phần", "Chưa có hiệu lực", "Chưa xác định", HOP_NHAT}
+RE_DIA_PHUONG = re.compile(r"UBND|HĐND|Ủy ban nhân dân|Uỷ ban nhân dân|Hội đồng nhân dân", re.I)
 NGAY_DAU = date(1945, 1, 1)
-SO_MOI_TRANG = 50
+SO_MOI_TRANG = 100  # tối đa cổng cho phép
 TRAN = 10000       # cổng không trả quá số này cho một lần tìm, kể cả khi còn nhiều hơn
 MAX_CHARS = 6000   # một đoạn dài hơn thì chia tiếp, để không vượt giới hạn của mô hình embedding
 
@@ -55,10 +56,10 @@ class Cong:
         return data
 
     def trang(self, so: int, tu: date, den: date, co: int = SO_MOI_TRANG) -> dict:
-        """Một trang danh sách văn bản ban hành từ `tu` đến hết `den`: {"total", "items"}."""
+        """Một trang danh sách văn bản trung ương ban hành từ `tu` đến hết `den`: {"total", "items"}."""
         data = self._data(self._goi("POST", f"{API}/all", json={
             "pageNumber": so, "pageSize": co, "sortBy": "issueDate", "sortDirection": "desc",
-            "issueDateFrom": f"{tu}T00:00:00", "issueDateTo": f"{den}T23:59:59",
+            "agencyLevel": "TRUNG_UONG", "issueDateFrom": f"{tu}T00:00:00", "issueDateTo": f"{den}T23:59:59",
         }))
         items = data.get("items")
         if not isinstance(items, list) or not isinstance(data.get("total"), int):
@@ -70,7 +71,7 @@ class Cong:
         return data
 
     def danh_sach(self, tu: date = NGAY_DAU, den: Optional[date] = None) -> Iterator[dict]:
-        """Mọi văn bản ban hành trong khoảng ngày, mới trước cũ sau.
+        """Mọi văn bản trung ương ban hành trong khoảng ngày, mới trước cũ sau.
 
         Cổng chỉ cho xem 10.000 kết quả của một lần tìm, nên khoảng nào chạm trần thì chia đôi.
         """
@@ -103,8 +104,14 @@ class Cong:
 
 
 def trang_thai(item: dict) -> str:
+    """Tình trạng hiệu lực. Cổng để trống với văn bản hợp nhất, nên trả về chính tên loại đó."""
     status = item.get("effStatus")
-    return (status.get("name") or "") if isinstance(status, dict) else ""
+    name = (status.get("name") or "") if isinstance(status, dict) else ""
+    return name or (HOP_NHAT if (item.get("docType") or {}).get("name") == HOP_NHAT else "")
+
+
+def cua_dia_phuong(item: dict) -> bool:
+    return bool(RE_DIA_PHUONG.search(f"{item.get('docNum')} {item.get('agencyName')}"))
 
 
 # ─────────────────────────────────────────────────────────────
@@ -181,6 +188,8 @@ def tach_doan(item: dict) -> List[dict]:
         base["eff_status"] = trang_thai(item)
     if item.get("effFrom"):
         base["eff_from"] = item["effFrom"]
+    if item.get("issueDate"):
+        base["issue_date"] = item["issueDate"]
 
     # Mỗi đơn vị: {"dieu", "khoan", "diem", "dan" (câu dẫn của khoản), "chu" (nội dung)}
     units: List[Dict] = []
@@ -191,20 +200,21 @@ def tach_doan(item: dict) -> List[dict]:
         if cap == "tren":
             dieu = khoan = None
         elif cap in ("dieu", "phu_luc"):
-            dieu = {"dieu": text, "chu": []}
+            dieu = {"dieu": text, "chu": [], "la_dieu": True}
             khoan = None
             units.append(dieu)
         elif dieu is None:
             continue                 # quốc hiệu, căn cứ ban hành, tên chương
         elif cap == "khoan":
             m = RE_KHOAN.match(text)
+            dieu["co_con"] = True
             khoan = {"dieu": dieu["dieu"], "khoan": m.group(1) if m else "",
                      "chu": [text[m.end():] if m else text]}
             units.append(khoan)
         elif cap == "diem":
             m = RE_DIEM.match(text)
             cha = khoan or dieu
-            cha["co_diem"] = True
+            cha["co_con"] = dieu["co_con"] = True
             units.append({"dieu": dieu["dieu"], "khoan": (khoan or {}).get("khoan", ""),
                           "diem": m.group(1) if m else "", "dan": " ".join(cha["chu"]),
                           "chu": [text[m.end():] if m else text]})
@@ -214,10 +224,12 @@ def tach_doan(item: dict) -> List[dict]:
     chunks = []
     for u in units:
         chu = "\n".join(t for t in u["chu"] if t)
-        # Khoản đã chia thành Điểm thì câu dẫn nằm trong từng Điểm. Điều chỉ có tên thì bỏ.
-        if not chu or u.get("co_diem"):
+        if u.get("co_con") and (not chu or not u.get("la_dieu")):
+            continue                 # câu dẫn của Khoản đã nằm trong từng Điểm
+        if not chu and not u.get("la_dieu"):
             continue
-        parts = [title, u["dieu"]]
+        # Điều một câu, như "Điều 2. Quyết định này có hiệu lực từ ngày ký.", thì tên là nội dung
+        parts = [title, u["dieu"] if u.get("la_dieu") else u["dieu"][:300]]
         if u.get("khoan"):
             parts.append(f"Khoản {u['khoan']}")
         if u.get("diem"):
@@ -232,7 +244,8 @@ def tach_doan(item: dict) -> List[dict]:
         if u.get("khoan"):
             meta["clause"] = u["khoan"]
         for part in _chia(chu):
-            chunks.append({"chunk_id": f"{doc_id}:{len(chunks)}", "embed_text": f"{head}: {part}", "metadata": meta})
+            chunks.append({"chunk_id": f"{doc_id}:{len(chunks)}", "embed_text": f"{head}: {part}" if part else head,
+                           "metadata": meta})
     return chunks
 
 

@@ -96,7 +96,7 @@ Sửa xong thì khởi động lại máy chủ. Cảnh báo chỉ báo rằng v
 
 `pipeline/cap_nhat.py` đọc danh sách văn bản trên cổng của Bộ Tư pháp, đối chiếu với kho, rồi:
 
-- thêm văn bản mới còn hoặc sắp có hiệu lực, ban hành từ 01/01/2025 (đổi bằng `--tu-ngay`);
+- thêm văn bản mới của **cơ quan trung ương** còn hoặc sắp có hiệu lực, ban hành từ 01/01/2025 (đổi bằng `--tu-ngay`), gồm cả văn bản hợp nhất. Văn bản của địa phương (UBND, HĐND) không được thêm;
 - đổi tình trạng hiệu lực của văn bản đã có;
 - **giữ lại** văn bản hết hiệu lực để tra cho các kỳ thuế cũ, và gắn cảnh báo trên từng nguồn.
 
@@ -105,12 +105,14 @@ Bot vẫn chạy trong lúc cập nhật. Chân trang web ghi ngày cập nhật
 **Lần đầu**, chạy tay trên máy chủ, theo đúng thứ tự:
 
 ```bash
-python -m pipeline.cap_nhat --kiem-tra   # thử cổng và mô hình embedding, không sửa gì
-python -m pipeline.cap_nhat --thu        # đếm văn bản sẽ thêm và đổi, không sửa kho
-python -m pipeline.cap_nhat              # cập nhật thật, bù phần thiếu từ tháng 7/2026
+cd /opt/RAGLegalBBI
+alias capnhat='runuser -u phapluat -- venv/bin/python -m pipeline.cap_nhat'
+capnhat --kiem-tra   # thử cổng và mô hình embedding, không sửa gì
+capnhat --thu        # đếm văn bản sẽ thêm và đổi, không sửa kho
+capnhat              # cập nhật thật, bù phần thiếu từ tháng 7/2026
 ```
 
-Lần đầu có thể kéo dài nhiều giờ, nên chạy trong `tmux` hoặc `screen`. Đứt giữa chừng thì chạy lại, văn bản đã thêm không phải làm lại. Mỗi đoạn mới gọi embedding một lần, nên có phí nếu thuê API.
+Luôn chạy bằng tài khoản `phapluat`, không dùng root, để bot vẫn đọc được kho. Lần đầu có thể kéo dài nhiều giờ, nên chạy trong `tmux` hoặc `screen`. Đứt giữa chừng thì chạy lại, văn bản đã thêm không phải làm lại. Mỗi đoạn mới gọi embedding một lần, nên có phí nếu thuê API.
 
 **Đặt lịch** 1 giờ sáng Chủ nhật (Linux có systemd). Hai file mẫu dùng thư mục `/opt/RAGLegalBBI` và tài khoản `phapluat`, sửa lại nếu khác:
 

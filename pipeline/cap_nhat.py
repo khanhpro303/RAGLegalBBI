@@ -18,7 +18,7 @@ from typing import Dict, List
 
 import numpy as np
 
-from pipeline.vbpl import CON_DUNG, Cong, LoiNguon, tach_doan, trang_thai
+from pipeline.vbpl import CON_DUNG, Cong, LoiNguon, cua_dia_phuong, tach_doan, trang_thai
 from services.HieuLuc import EXPIRED as HET_DUNG, today_vn
 
 DATA_DIR = "data"
@@ -92,12 +92,11 @@ class CapNhat:
                 if thay_doi:
                     doi[doc_id] = thay_doi
             elif trang_thai(item) in CON_DUNG and ngay(item.get("issueDate")) >= self.tu_ngay:
-                if self._nen_thu(doc_id):
+                if self._nen_thu(doc_id) and not cua_dia_phuong(item):
                     moi.append({k: item.get(k) for k in ("id", "docNum", "title")})
-        # Không thấy trong danh sách chưa chắc là đã mất, nên chỉ hỏi lại từng văn bản
+        # Không thấy trong danh sách chưa chắc là đã mất, nên hỏi lại từng văn bản, tối đa 500
         vang = [d for d in trong_kho if d not in da_thay]
-        if len(vang) > 0.05 * len(trong_kho):
-            self.log(f"  {len(vang)} văn bản trong kho không có trong danh sách, chỉ hỏi lại ngẫu nhiên 500 văn bản")
+        self.log(f"  {len(vang)} văn bản trong kho không có trong danh sách")
         for doc_id in random.sample(vang, min(500, len(vang))):
             item = self.cong.chi_tiet(doc_id)
             thay_doi = self._thay_doi(trong_kho[doc_id], item) if item else None
@@ -114,8 +113,6 @@ class CapNhat:
         status = trang_thai(item)
         if status in CON_DUNG | HET_DUNG and status != cu.get("eff_status"):
             ra["eff_status"] = status
-            if status in HET_DUNG and item.get("effTo"):
-                ra["eff_to"] = item["effTo"]
         if item.get("effFrom") and ngay(item["effFrom"]) != ngay(cu.get("eff_from")):
             ra["eff_from"] = item["effFrom"]
         return ra
@@ -131,8 +128,9 @@ class CapNhat:
         kq = self.so_sanh()
         self.log(f"Văn bản mới: {len(kq['moi'])}. Đổi tình trạng hiệu lực: {len(kq['doi_that'])}. "
                  f"Hết hiệu lực: {len(kq['het'])}. Kho đang có {kq['tong']} văn bản.")
-        if len(kq["het"]) > TOI_DA_HET_HIEU_LUC * kq["tong"] and not cho_phep_doi_nhieu:
-            raise DungLai(f"{len(kq['het'])}/{kq['tong']} văn bản cùng lúc hết hiệu lực, có thể dữ liệu nguồn sai. "
+        het_that = len(set(kq["het"]) & set(kq["doi_that"]))
+        if het_that > TOI_DA_HET_HIEU_LUC * kq["tong"] and not cho_phep_doi_nhieu:
+            raise DungLai(f"{het_that}/{kq['tong']} văn bản cùng lúc hết hiệu lực, có thể dữ liệu nguồn sai. "
                           "Xem lại bằng --thu; nếu đúng thì chạy với --cho-phep-doi-nhieu.")
         if thu:
             for item in kq["moi"][:50]:
@@ -141,8 +139,14 @@ class CapNhat:
                 self.log(f"  hết hiệu lực: {kq['trong_kho'][doc_id].get('doc_num')}")
             return kq
 
-        for doc_id, thay_doi in kq["doi"].items():
+        het = set(kq["het"])
+        for i, (doc_id, thay_doi) in enumerate(kq["doi"].items(), 1):
+            if doc_id in het:       # danh sách không có ngày hết hiệu lực, phải mở trang chi tiết
+                eff_to = (self.cong.chi_tiet(doc_id) or {}).get("effTo")
+                thay_doi = {**thay_doi, "eff_to": eff_to} if eff_to else thay_doi
             self.kho.cap_nhat_metadata(doc_id, thay_doi)
+            if i % 1000 == 0:
+                self.log(f"  đã ghi tình trạng hiệu lực của {i}/{len(kq['doi'])} văn bản")
 
         them, loi, lien_tiep = [], [], 0
         for i, item in enumerate(kq["moi"], 1):
@@ -190,8 +194,8 @@ class CapNhat:
 
 def kiem_tra(cn: CapNhat):
     """Đi hết đường ống với một văn bản thật, không ghi vào kho."""
-    trang = cn.cong.trang(1)
-    cn.log(f"Cổng có {trang['total']} văn bản, đọc được danh sách.")
+    trang = cn.cong.trang(1, today_vn() - timedelta(days=60), today_vn())
+    cn.log(f"Đọc được danh sách: {trang['total']} văn bản trung ương ban hành trong 60 ngày qua.")
     for item in trang["items"]:
         chi_tiet = cn.cong.chi_tiet(str(item["id"]))
         chunks = tach_doan(chi_tiet) if chi_tiet else []
@@ -200,7 +204,7 @@ def kiem_tra(cn: CapNhat):
             cn.log(f"  {chunks[0]['embed_text'][:300]}")
             break
     else:
-        raise DungLai("Không cắt được văn bản nào trong 50 văn bản mới nhất, cấu trúc của cổng có thể đã đổi.")
+        raise DungLai("Không cắt được văn bản nào trong các văn bản mới nhất, cấu trúc của cổng có thể đã đổi.")
     cn.log(f"Embedding khớp với kho, độ giống {cn.kiem_tra_embedding():.3f}")
     cn.log("Sẵn sàng cập nhật.")
 

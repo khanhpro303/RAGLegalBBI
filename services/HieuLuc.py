@@ -14,6 +14,7 @@ REPLACED_FILE = os.path.join(
 )
 UPDATE_FILE = os.path.join("data", "cap_nhat.json")   # do pipeline/cap_nhat.py ghi
 STALE_DAYS = 14
+HOP_NHAT = "Văn bản hợp nhất"
 EXPIRED = {"Hết hiệu lực toàn bộ", "Không còn phù hợp", "Ngưng hiệu lực"}
 VN_TZ = timezone(timedelta(hours=7))
 
@@ -58,7 +59,7 @@ class ValidityChecker:
         """Câu cảnh báo cho văn bản, hoặc chuỗi rỗng nếu không có gì cần lưu ý."""
         entry = self._replaced.get(normalize_doc_num(doc_num))
         if not entry:
-            return self._expired_notice(meta or {})
+            return self._status_notice(meta or {})
         verb = "Đã" if (today or today_vn()) >= entry["tu_ngay"] else "Sẽ"
         text = f"{verb} bị thay thế bởi {entry['van_ban_moi']} từ ngày {_vn_date(entry['tu_ngay'])}."
         if entry.get("ghi_chu"):
@@ -68,12 +69,20 @@ class ValidityChecker:
         return text
 
     @staticmethod
-    def _expired_notice(meta: dict) -> str:
-        """Văn bản hết hiệu lực được giữ trong kho để tra cho các kỳ trước, nên phải nói rõ."""
-        if meta.get("eff_status") not in EXPIRED:
-            return ""
-        try:
-            since = f" từ ngày {_vn_date(date.fromisoformat(str(meta.get('eff_to'))[:10]))}"
-        except ValueError:
-            since = ""
-        return f"{meta['eff_status']}{since}. Chỉ dùng cho kỳ mà văn bản còn hiệu lực."
+    def _status_notice(meta: dict) -> str:
+        """Cảnh báo theo tình trạng cổng ghi. Văn bản hết hiệu lực vẫn ở trong kho để tra kỳ cũ."""
+        def ngay(key, truoc):
+            try:
+                return f" {truoc} ngày {_vn_date(date.fromisoformat(str(meta.get(key))[:10]))}"
+            except ValueError:
+                return ""
+
+        status = meta.get("eff_status")
+        if status in EXPIRED:
+            return f"{status}{ngay('eff_to', 'từ')}. Chỉ dùng cho kỳ mà văn bản còn hiệu lực."
+        if status == HOP_NHAT:
+            return (f"Văn bản hợp nhất{ngay('issue_date', 'ban hành')}, đã ghép các lần sửa đổi tới lúc đó. "
+                    "Kiểm tra xem văn bản gốc có được sửa tiếp hoặc thay thế sau ngày này không.")
+        if status == "Chưa xác định":
+            return "Cổng của Bộ Tư pháp chưa xác định tình trạng hiệu lực của văn bản này."
+        return ""
