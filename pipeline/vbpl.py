@@ -6,6 +6,7 @@ hằng tuần sẽ hỏng mà không ai biết. Cấu trúc Điều/Khoản/Đi�
 """
 import re
 import time
+from datetime import date, timedelta
 from typing import Dict, Iterator, List, Optional
 
 import requests
@@ -13,8 +14,13 @@ from bs4 import BeautifulSoup, Tag
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from services.HieuLuc import today_vn
+
 API = "https://vbpl-bientap-gateway.moj.gov.vn/api/qtdc/public/doc"
 CON_DUNG = {"Còn hiệu lực", "Hết hiệu lực một phần", "Chưa có hiệu lực"}
+NGAY_DAU = date(1945, 1, 1)
+SO_MOI_TRANG = 50
+TRAN = 10000       # cổng không trả quá số này cho một lần tìm, kể cả khi còn nhiều hơn
 MAX_CHARS = 6000   # một đoạn dài hơn thì chia tiếp, để không vượt giới hạn của mô hình embedding
 
 
@@ -48,33 +54,47 @@ class Cong:
             raise LoiNguon("Cổng trả lời không đúng dạng: thiếu 'data'.")
         return data
 
-    def trang(self, so: int, co: int = 50) -> dict:
-        """Một trang danh sách: {"total", "items"}. Mỗi mục có id, effStatus, issueDate..."""
+    def trang(self, so: int, tu: date, den: date, co: int = SO_MOI_TRANG) -> dict:
+        """Một trang danh sách văn bản ban hành từ `tu` đến hết `den`: {"total", "items"}."""
         data = self._data(self._goi("POST", f"{API}/all", json={
             "pageNumber": so, "pageSize": co, "sortBy": "issueDate", "sortDirection": "desc",
+            "issueDateFrom": f"{tu}T00:00:00", "issueDateTo": f"{den}T23:59:59",
         }))
         items = data.get("items")
         if not isinstance(items, list) or not isinstance(data.get("total"), int):
             raise LoiNguon("Danh sách văn bản thiếu 'items' hoặc 'total', có thể API đã đổi.")
+        for item in items:
+            if "effStatus" not in item or not f"{tu}" <= str(item.get("issueDate"))[:10] <= f"{den}":
+                raise LoiNguon("Danh sách văn bản thiếu tình trạng hiệu lực hoặc không lọc theo ngày ban hành, "
+                               f"có thể API đã đổi (văn bản {item.get('id')}).")
         return data
 
-    def danh_sach(self) -> Iterator[dict]:
-        """Toàn bộ danh sách. Báo lỗi nếu nhận về thiếu nhiều so với tổng số cổng công bố."""
-        so, thay, tong = 1, set(), 0
-        while True:
-            data = self.trang(so)
-            tong = data["total"]
-            items = data["items"]
-            if so == 1 and not any(trang_thai(i) for i in items):
-                raise LoiNguon("Danh sách văn bản không có tình trạng hiệu lực, có thể API đã đổi.")
-            moi = [i for i in items if i.get("id") and str(i["id"]) not in thay]
-            thay.update(str(i["id"]) for i in moi)
-            yield from moi
-            if not items or len(thay) >= tong:
+    def danh_sach(self, tu: date = NGAY_DAU, den: Optional[date] = None) -> Iterator[dict]:
+        """Mọi văn bản ban hành trong khoảng ngày, mới trước cũ sau.
+
+        Cổng chỉ cho xem 10.000 kết quả của một lần tìm, nên khoảng nào chạm trần thì chia đôi.
+        """
+        den = den or today_vn() + timedelta(days=30)
+        dau = self.trang(1, tu, den)
+        tong = dau["total"]
+        if tong >= TRAN:
+            if tu == den:
+                raise LoiNguon(f"Ngày {tu} có hơn {TRAN} văn bản, không đọc hết được.")
+            giua = tu + (den - tu) // 2
+            yield from self.danh_sach(giua + timedelta(days=1), den)
+            yield from self.danh_sach(tu, giua)
+            return
+        so, thay, items = 1, set(), dau["items"]
+        while items:
+            moi = {str(i["id"]): i for i in items if i.get("id") and str(i["id"]) not in thay}
+            thay.update(moi)
+            yield from moi.values()
+            if len(thay) >= tong:
                 break
             so += 1
-        if len(thay) < 0.95 * tong:
-            raise LoiNguon(f"Chỉ đọc được {len(thay)}/{tong} văn bản trong danh sách.")
+            items = self.trang(so, tu, den)["items"]
+        if tong - len(thay) > max(5, 0.05 * tong):
+            raise LoiNguon(f"Chỉ đọc được {len(thay)}/{tong} văn bản ban hành từ {tu} đến {den}.")
 
     def chi_tiet(self, doc_id: str) -> Optional[dict]:
         """Chi tiết và toàn văn, None nếu cổng không có văn bản này."""
